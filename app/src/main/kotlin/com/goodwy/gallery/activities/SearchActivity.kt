@@ -325,6 +325,7 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
                     deleteFilteredFiles(filtered)
                 } else {
                     toast(com.goodwy.commons.R.string.unknown_error_occurred)
+                    runOnUiThread { refreshItems() }
                 }
             }
         } else {
@@ -338,10 +339,12 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
         deleteFiles(filtered) {
             if (!it) {
                 toast(com.goodwy.commons.R.string.unknown_error_occurred)
+                runOnUiThread { refreshItems() }
                 return@deleteFiles
             }
 
-            mAllMedia.removeAll { filtered.map { it.path }.contains((it as? Medium)?.path) }
+            val deletedPaths = filtered.mapTo(HashSet()) { it.path }
+            mAllMedia = MediaAdapter.pruneDeletedMedia(mAllMedia, deletedPaths).first
 
             ensureBackgroundThread {
                 val useRecycleBin = config.useRecycleBin

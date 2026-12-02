@@ -103,6 +103,7 @@ class MediaAdapter(
 
     init {
         setupDragListener(true)
+        rebuildPositionCaches()
     }
 
     override fun getActionMenuId() = R.menu.cab_media
@@ -135,7 +136,7 @@ class MediaAdapter(
             if (tmbItem is Medium) {
                 setupThumbnail(itemView, tmbItem, adapterPosition)
             } else {
-                setupSection(itemView, tmbItem as ThumbnailSection, position)
+                setupSection(itemView, tmbItem as ThumbnailSection)
             }
         }
         bindViewHolder(holder)
@@ -237,7 +238,7 @@ class MediaAdapter(
         }
     }
 
-    override fun getSelectableItemCount() = media.filter { it is Medium }.size
+    override fun getSelectableItemCount() = media.count { it is Medium }
 
     override fun getIsItemSelectable(position: Int) = !isASectionTitle(position)
 
@@ -256,6 +257,7 @@ class MediaAdapter(
 
     override fun onActionModeDestroyed() {
         swipeRefreshLayout?.isEnabled = activity.config.enablePullToRefresh
+        rebuildSelectionKeyCache()
         listener?.onSelectionChanged(emptyList())
     }
 
@@ -695,21 +697,71 @@ class MediaAdapter(
                     return@checkManageMediaOrHandleSAFDialogSdk30
                 }
 
-                val fileDirItems = ArrayList<FileDirItem>(selectedKeys.size)
-                val removeMedia = ArrayList<Medium>(selectedKeys.size)
-                val positions = getSelectedItemPositions()
-
+                val fileDirItems = ArrayList<FileDirItem>(selectedItems.size)
+                val removePaths = HashSet<String>(selectedItems.size)
                 selectedItems.forEach { medium ->
                     fileDirItems.add(medium.toFileDirItem())
-                    removeMedia.add(medium)
+                    removePaths.add(medium.path)
                 }
 
-                media.removeAll(removeMedia)
+                updateMediaJob?.cancel()
+                val (updatedMedia, removedPositions) = pruneDeletedMedia(media, removePaths)
+                media.clear()
+                media.addAll(updatedMedia)
+                rebuildPositionCaches()
+
                 listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
                 listener?.updateMediaGridDecoration(media)
-                removeSelectedItems(positions)
+                removeSelectedItems(removedPositions)
                 currentMediaHash = media.hashCode()
             }
+        }
+    }
+
+    companion object {
+        fun pruneDeletedMedia(
+            items: List<ThumbnailItem>,
+            removePaths: Set<String>
+        ): Pair<ArrayList<ThumbnailItem>, ArrayList<Int>> {
+            val updated = ArrayList<ThumbnailItem>(items.size)
+            val removedPositions = ArrayList<Int>(removePaths.size)
+            var i = 0
+            while (i < items.size) {
+                val item = items[i]
+                if (item is ThumbnailSection) {
+                    val sectionIndex = i
+                    val keptChildren = ArrayList<Medium>()
+                    var j = i + 1
+                    while (j < items.size && items[j] is Medium) {
+                        val child = items[j] as Medium
+                        if (child.path in removePaths) {
+                            removedPositions.add(j)
+                        } else {
+                            keptChildren.add(child)
+                        }
+                        j++
+                    }
+                    if (keptChildren.isEmpty()) {
+                        removedPositions.add(sectionIndex)
+                    } else {
+                        updated.add(ThumbnailSection(item.title, keptChildren.size))
+                        updated.addAll(keptChildren)
+                    }
+                    i = j
+                } else if (item is Medium) {
+                    if (item.path in removePaths) {
+                        removedPositions.add(i)
+                    } else {
+                        updated.add(item)
+                    }
+                    i++
+                } else {
+                    updated.add(item)
+                    i++
+                }
+            }
+            removedPositions.sortDescending()
+            return Pair(updated, removedPositions)
         }
     }
 
@@ -742,8 +794,8 @@ class MediaAdapter(
         updateMediaJob?.cancel()
         updateMediaJob = adapterScope.launch {
             val newHash = withContext(Dispatchers.Default) { thumbnailItems.hashCode() }
-            if (newHash != currentMediaHash) {
-                val oldMedia = media
+            if (newHash != currentMediaHash || media.size != thumbnailItems.size) {
+                val oldMedia = ArrayList(media)
                 val diffResult = withContext(Dispatchers.Default) {
                     DiffUtil.calculateDiff(MediaDiffCallback(oldMedia, thumbnailItems))
                 }
@@ -751,13 +803,7 @@ class MediaAdapter(
                 media = thumbnailItems
                 diffResult.dispatchUpdatesTo(this@MediaAdapter)
             }
-            rebuildSelectionKeyCache()
-            keyToPositionCache.clear()
-            newMedia.forEachIndexed { index, item ->
-                if (item is Medium) {
-                    keyToPositionCache[getOrCreateSelectionKey(item.path)] = index
-                }
-            }
+            rebuildPositionCaches()
             prefetchVisibleRangeThumbnails()
         }
     }
@@ -1025,21 +1071,66 @@ class MediaAdapter(
         currentPaths.forEach(::getOrCreateSelectionKey)
     }
 
-    private fun setupSection(view: View, section: ThumbnailSection, position: Int) {
+    private fun rebuildPositionCaches() {
+        rebuildSelectionKeyCache()
+        keyToPositionCache.clear()
+        media.forEachIndexed { index, item ->
+            if (item is Medium) {
+                keyToPositionCache[getOrCreateSelectionKey(item.path)] = index
+            }
+        }
+    }
+
+    private fun setupSection(view: View, section: ThumbnailSection) {
         ThumbnailSectionBinding.bind(view).apply {
             thumbnailSection.text = section.title
             thumbnailSection.setTextColor(textColor)
 
             thumbnailSection.setOnClickListener {
-                if (selectedKeys.isEmpty()) activity.startActionMode(actModeCallback)
-                val positions = LinkedHashSet<Int>()
-                for (i in position+1..position+section.size) {
-                    positions.add(i)
+                val holderPos = (view.tag as? ViewHolder)?.adapterPosition
+                val atHolder = if (holderPos != null && holderPos != RecyclerView.NO_POSITION) {
+                    media.getOrNull(holderPos) as? ThumbnailSection
+                } else {
+                    null
                 }
-                val sizeSelectedInGroup = getSelectedItemPositions().intersect(positions).size
-                for (i in position+1..position+section.size) {
-                    //val isSelected = selectedKeys.contains(getItemSelectionKey(i))
-                    toggleItemSelection(sizeSelectedInGroup != section.size , i, true)
+                val sectionIndex = if (atHolder != null && (atHolder === section || atHolder.title == section.title)) {
+                    holderPos!!
+                } else {
+                    media.indexOfFirst { it === section }.takeIf { it != -1 }
+                        ?: media.indexOfFirst { it is ThumbnailSection && it.title == section.title }
+                }
+                if (sectionIndex == -1) {
+                    return@setOnClickListener
+                }
+
+                val sectionPositions = ArrayList<Int>()
+                var idx = sectionIndex + 1
+                while (idx < media.size && media[idx] is Medium) {
+                    sectionPositions.add(idx)
+                    idx++
+                }
+                if (sectionPositions.isEmpty()) {
+                    return@setOnClickListener
+                }
+
+                val allSelected = sectionPositions.all { pos ->
+                    val key = getItemSelectionKey(pos)
+                    key != null && selectedKeys.contains(key)
+                }
+                val shouldSelect = !allSelected
+
+                if (shouldSelect && selectedKeys.isEmpty()) {
+                    activity.startActionMode(actModeCallback)
+                }
+
+                sectionPositions.forEach { pos ->
+                    toggleItemSelection(shouldSelect, pos, false)
+                }
+
+                if (selectedKeys.isEmpty()) {
+                    finishActMode()
+                } else {
+                    updateTitle()
                 }
             }
         }
