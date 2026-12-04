@@ -103,22 +103,22 @@ class FreeStyleOverlayView @JvmOverloads constructor(
 
     init {
         val density = resources.displayMetrics.density
-        handleRadius = 22f * density
-        stretchDotRadius = 9f * density
+        handleRadius = 13f * density
+        stretchDotRadius = 8f * density
         snapThreshold = 14f * density
 
         borderPaint.color = Color.parseColor("#2196F3")
         borderPaint.style = Paint.Style.STROKE
-        borderPaint.strokeWidth = 2.5f * density
+        borderPaint.strokeWidth = 2f * density
         borderPaint.pathEffect = DashPathEffect(floatArrayOf(14f, 8f), 0f)
 
         handlePaint.color = Color.parseColor("#1976D2")
         handlePaint.style = Paint.Style.FILL
-        handlePaint.setShadowLayer(4f * density, 0f, 2f * density, 0x55000000)
+        handlePaint.setShadowLayer(3f * density, 0f, 1.5f * density, 0x55000000)
 
         handleStrokePaint.color = Color.WHITE
         handleStrokePaint.style = Paint.Style.STROKE
-        handleStrokePaint.strokeWidth = 2f * density
+        handleStrokePaint.strokeWidth = 1.5f * density
 
         stretchDotPaint.color = Color.parseColor("#03A9F4")
         stretchDotPaint.style = Paint.Style.FILL
@@ -372,7 +372,7 @@ class FreeStyleOverlayView @JvmOverloads constructor(
         canvas.drawCircle(cx, cy, handleRadius, handlePaint)
         canvas.drawCircle(cx, cy, handleRadius, handleStrokePaint)
         icon?.let {
-            val iconSize = (handleRadius * 1.1f).toInt()
+            val iconSize = (handleRadius * 1.15f).toInt()
             it.setBounds((cx - iconSize / 2).toInt(), (cy - iconSize / 2).toInt(), (cx + iconSize / 2).toInt(), (cy + iconSize / 2).toInt())
             it.draw(canvas)
         }

@@ -199,18 +199,32 @@ class StickerLayer(
 
     fun getTouchedHandle(touchX: Float, touchY: Float, handleRadius: Float): Int {
         val corners = getTransformedCorners()
-        if (dist(touchX, touchY, corners[0].x, corners[0].y) <= handleRadius * 1.5f) return HANDLE_FLIP
-        if (dist(touchX, touchY, corners[1].x, corners[1].y) <= handleRadius * 1.5f) return HANDLE_ROTATE
-        if (dist(touchX, touchY, corners[2].x, corners[2].y) <= handleRadius * 1.5f) return HANDLE_SCALE
-        if (dist(touchX, touchY, corners[3].x, corners[3].y) <= handleRadius * 1.5f) return HANDLE_DELETE
-
         val edges = getTransformedEdgeMidpoints()
-        if (dist(touchX, touchY, edges[0].x, edges[0].y) <= handleRadius * 1.3f) return HANDLE_STRETCH_TOP
-        if (dist(touchX, touchY, edges[1].x, edges[1].y) <= handleRadius * 1.3f) return HANDLE_STRETCH_RIGHT
-        if (dist(touchX, touchY, edges[2].x, edges[2].y) <= handleRadius * 1.3f) return HANDLE_STRETCH_BOTTOM
-        if (dist(touchX, touchY, edges[3].x, edges[3].y) <= handleRadius * 1.3f) return HANDLE_STRETCH_LEFT
+        val cornerHitRadius = handleRadius * 1.45f
+        val edgeHitRadius = handleRadius * 1.75f
 
-        return HANDLE_NONE
+        var bestHandle = HANDLE_NONE
+        var bestDist = Float.MAX_VALUE
+
+        val candidates = arrayOf(
+            HANDLE_FLIP to (corners[0] to cornerHitRadius),
+            HANDLE_ROTATE to (corners[1] to cornerHitRadius),
+            HANDLE_SCALE to (corners[2] to cornerHitRadius),
+            HANDLE_DELETE to (corners[3] to cornerHitRadius),
+            HANDLE_STRETCH_TOP to (edges[0] to edgeHitRadius),
+            HANDLE_STRETCH_RIGHT to (edges[1] to edgeHitRadius),
+            HANDLE_STRETCH_BOTTOM to (edges[2] to edgeHitRadius),
+            HANDLE_STRETCH_LEFT to (edges[3] to edgeHitRadius)
+        )
+
+        for ((handle, target) in candidates) {
+            val d = dist(touchX, touchY, target.first.x, target.first.y)
+            if (d <= target.second && d < bestDist) {
+                bestDist = d
+                bestHandle = handle
+            }
+        }
+        return bestHandle
     }
 
     fun getBoundingBox(): RectF {
