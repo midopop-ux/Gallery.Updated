@@ -39,6 +39,7 @@
                                            bottom_aspect_ratios,
                                            bottom_editor_filter_actions,
                                            bottom_editor_crop_rotate_actions,
+                                           bottom_editor_subtract_actions,
                                            bottom_editor_draw_actions,
                                            bottom_editor_adjust_actions,
                                            bottom_editor_sticker_actions" />
@@ -84,6 +85,19 @@
         <!-- 4. Interactive Draw Canvas (Top transparent vector strokes overlay) -->
         <com.goodwy.gallery.views.EditorDrawCanvas
             android:id="@+id/editor_draw_canvas"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:background="@android:color/transparent"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/bottom_actions_barrier"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintVertical_bias="0.5" />
+
+        <!-- 4b. Interactive Subtract Strip Overlay -->
+        <com.goodwy.gallery.views.SubtractOverlayView
+            android:id="@+id/subtract_overlay_view"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:background="@android:color/transparent"
@@ -150,6 +164,14 @@
         <include
             android:id="@+id/bottom_editor_crop_rotate_actions"
             layout="@layout/bottom_editor_crop_rotate_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/bottom_editor_primary_actions" />
+
+        <include
+            android:id="@+id/bottom_editor_subtract_actions"
+            layout="@layout/bottom_editor_subtract_actions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"

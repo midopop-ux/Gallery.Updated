@@ -158,6 +158,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     private var originalDateTaken = 0L
     private var originalFilePath = ""
     private var croppingStickerLayer: StickerLayer? = null
+    private var isSubtractActive = false
 
     private var cropInitialRect: Rect? = null
     private var cropWasModified = false
@@ -237,6 +238,10 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     override fun onBackPressed() {
+        if (isSubtractActive) {
+            exitSubtractMode(returnToCrop = true)
+            return
+        }
         if (croppingStickerLayer != null) {
             cancelStickerCrop(keepActive = true)
             return
@@ -305,7 +310,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             findItem(R.id.redo)?.isVisible = !isCropIntent
             toggleUndoVisibility(canUndo)
             toggleRedoVisibility(canRedo)
-            findItem(R.id.crop_canvas)?.isVisible = isCollageMode && binding.freestyleOverlayView.layers.isNotEmpty() && croppingStickerLayer == null && currPrimaryAction != PRIMARY_ACTION_CROP_ROTATE
+            findItem(R.id.crop_canvas)?.isVisible = isCollageMode && binding.freestyleOverlayView.layers.isNotEmpty() && croppingStickerLayer == null && currPrimaryAction != PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive
             findItem(R.id.save_as)?.isVisible = isCropIntent || isCollageMode
             findItem(R.id.overwrite_original)?.isVisible = !isCropIntent && !isCollageMode
         }
@@ -548,6 +553,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.defaultImageView.beGone()
         binding.editorDrawCanvas.beGone()
         binding.freestyleOverlayView.beGone()
+        binding.subtractOverlayView.beGone()
         binding.floatingLayerOpacityBar.beGone()
         binding.btnCompareBeforeAfter.beGone()
         refreshMenuItems()
@@ -664,6 +670,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun startSaveFlow(overwrite: Boolean) {
+        if (isSubtractActive) {
+            exitSubtractMode(returnToCrop = false)
+        }
         if (croppingStickerLayer != null) {
             cropImage()
             return
@@ -860,6 +869,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun shareImage() {
+        if (isSubtractActive) {
+            exitSubtractMode(returnToCrop = false)
+        }
         if (croppingStickerLayer != null || binding.cropImageView.isVisible()) {
             isSharingBitmap = true
             cropImage()
@@ -897,6 +909,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         setupCropRotateActionButtons()
         setupAspectRatioButtons()
         setupDrawButtons()
+        setupSubtractControls()
         setupFloatingLayerBar()
     }
 
@@ -922,7 +935,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         binding.bottomEditorPrimaryActions.bottomPrimaryCancel.setOnClickListener {
-            if (croppingStickerLayer != null) {
+            if (isSubtractActive) {
+                exitSubtractMode(returnToCrop = true)
+            } else if (croppingStickerLayer != null) {
                 cancelStickerCrop(keepActive = true)
             } else {
                 finish()
@@ -930,7 +945,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         binding.bottomEditorPrimaryActions.bottomPrimarySave.setOnClickListener {
-            if (croppingStickerLayer != null) {
+            if (isSubtractActive) {
+                applySubtract()
+            } else if (croppingStickerLayer != null) {
                 cropImage()
             } else {
                 startSaveFlow(overwrite = false)
@@ -953,6 +970,11 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun switchPrimaryAction(targetAction: Int) {
+        if (isSubtractActive) {
+            isSubtractActive = false
+            binding.subtractOverlayView.beGone()
+            binding.bottomEditorSubtractActions.root.beGone()
+        }
         if (croppingStickerLayer != null) {
             cancelStickerCrop(keepActive = targetAction == PRIMARY_ACTION_STICKER || targetAction == PRIMARY_ACTION_CROP_ROTATE)
         }
@@ -1045,6 +1067,13 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             binding.cropImageView.flipImageVertically()
         }
 
+        binding.bottomEditorCropRotateActions.bottomSubtract.beGoneIf(isCropIntent)
+        binding.bottomEditorCropRotateActions.bottomSubtract.setOnClickListener {
+            commitBaseCropIfModified {
+                enterSubtractMode()
+            }
+        }
+
         binding.bottomEditorCropRotateActions.bottomAspectRatio.setOnClickListener {
             currCropRotateAction = if (currCropRotateAction == CROP_ROTATE_ASPECT_RATIO) {
                 binding.cropImageView.guidelines = CropImageView.Guidelines.OFF
@@ -1061,11 +1090,119 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         arrayOf(
             binding.bottomEditorCropRotateActions.bottomRotate,
             binding.bottomEditorCropRotateActions.bottomResize,
+            binding.bottomEditorCropRotateActions.bottomAspectRatio,
+            binding.bottomEditorCropRotateActions.bottomSubtract,
             binding.bottomEditorCropRotateActions.bottomFlipHorizontally,
-            binding.bottomEditorCropRotateActions.bottomFlipVertically,
-            binding.bottomEditorCropRotateActions.bottomAspectRatio
+            binding.bottomEditorCropRotateActions.bottomFlipVertically
         ).forEach {
             it.showContentDescriptionOnLongClick()
+        }
+    }
+
+    private fun setupSubtractControls() {
+        binding.subtractOverlayView.onBandChangedListener = { removedPct ->
+            binding.bottomEditorSubtractActions.subtractInfo.text = "${getString(R.string.subtract)} • $removedPct%"
+        }
+        binding.bottomEditorSubtractActions.subtractCancel.setOnClickListener {
+            exitSubtractMode(returnToCrop = true)
+        }
+        binding.bottomEditorSubtractActions.subtractApply.setOnClickListener {
+            applySubtract()
+        }
+    }
+
+    private fun enterSubtractMode() {
+        if (isFinishing || isDestroyed) return
+        val srcW = filterInitialBitmap?.width ?: previewBaseBitmap?.width ?: return
+        val srcH = filterInitialBitmap?.height ?: previewBaseBitmap?.height ?: return
+        if (srcH < 4) return
+
+        isSubtractActive = true
+        binding.cropImageView.apply {
+            beGone()
+            setImageBitmap(null)
+        }
+        binding.bottomAspectRatios.root.beGone()
+        currCropRotateAction = CROP_ROTATE_NONE
+        updatePrimaryActionButtons()
+        binding.subtractOverlayView.setImageDimensions(srcW, srcH)
+        binding.subtractOverlayView.resetBand()
+    }
+
+    private fun exitSubtractMode(returnToCrop: Boolean) {
+        isSubtractActive = false
+        if (!returnToCrop) {
+            currPrimaryAction = PRIMARY_ACTION_NONE
+        }
+        updatePrimaryActionButtons()
+    }
+
+    private fun applySubtract() {
+        if (!isSubtractActive) return
+        val (normTop, normBottom) = binding.subtractOverlayView.getNormalizedBand()
+        val shouldBakeOverlays = hasAnyOverlays() || (isCollageMode && collageBgPhotoBitmap == null)
+
+        lifecycleScope.launch {
+            val sliced = withContext(Dispatchers.Default) {
+                try {
+                    val src = when {
+                        shouldBakeOverlays -> renderFinalBitmapSync(fullResolution = true, autoCropToBounds = false)
+                        hasBaseCropApplied && filterInitialBitmap != null && !filterInitialBitmap!!.isRecycled -> filterInitialBitmap!!
+                        isCollageMode && collageBgPhotoBitmap != null && !collageBgPhotoBitmap!!.isRecycled -> collageBgPhotoBitmap!!
+                        else -> getOriginalBitmap()
+                    }
+                    if (src.height < 4) return@withContext null
+
+                    val y1 = (normTop * src.height).roundToInt().coerceIn(0, src.height - 2)
+                    val y2 = (normBottom * src.height).roundToInt().coerceIn(y1 + 1, src.height)
+                    val topH = y1
+                    val botH = src.height - y2
+                    val newH = topH + botH
+                    if (newH < 2) return@withContext null
+
+                    val out = Bitmap.createBitmap(src.width, newH, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(out)
+                    if (topH > 0) {
+                        canvas.drawBitmap(src, Rect(0, 0, src.width, y1), Rect(0, 0, src.width, topH), null)
+                    }
+                    if (botH > 0) {
+                        canvas.drawBitmap(src, Rect(0, y2, src.width, src.height), Rect(0, topH, src.width, newH), null)
+                    }
+                    out
+                } catch (_: OutOfMemoryError) {
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            if (isFinishing || isDestroyed) return@launch
+            if (sliced != null) {
+                pushSessionSnapshot()
+                filterInitialBitmap = sliced
+                previewBaseBitmap = makePreviewBitmap(sliced)
+                hasBaseCropApplied = true
+                resizeWidth = 0
+                resizeHeight = 0
+
+                if (shouldBakeOverlays) {
+                    currentAppliedFilter = null
+                    adjustParameters = AdjustParameters()
+                    canvasOpacity = 1.0f
+                    binding.editorDrawCanvas.clearCanvas()
+                    binding.freestyleOverlayView.layers.clear()
+                    binding.freestyleOverlayView.activeLayer = null
+                }
+                if (isCollageMode) {
+                    collageBgPhotoBitmap = sliced
+                }
+                binding.bottomEditorFilterActions.bottomActionsFilterList.adapter = null
+                binding.editorDrawCanvas.setImageDimensions(sliced.width, sliced.height)
+                exitSubtractMode(returnToCrop = false)
+            } else {
+                toast(R.string.image_editing_failed)
+                exitSubtractMode(returnToCrop = true)
+            }
         }
     }
 
@@ -1145,21 +1282,23 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun updatePrimaryActionButtons() {
-        if (binding.cropImageView.isGone() && currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && croppingStickerLayer == null) {
+        if (binding.cropImageView.isGone() && currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && croppingStickerLayer == null && !isSubtractActive) {
             loadCropImageView()
         } else if (currPrimaryAction == PRIMARY_ACTION_DRAW) {
             loadDrawCanvas()
         } else if (currPrimaryAction == PRIMARY_ACTION_STICKER) {
             loadStickerCanvas()
-        } else if (currPrimaryAction != PRIMARY_ACTION_CROP_ROTATE && croppingStickerLayer == null) {
+        } else if ((currPrimaryAction != PRIMARY_ACTION_CROP_ROTATE || isSubtractActive) && croppingStickerLayer == null) {
             loadDefaultImageView()
         }
 
-        val isCropActive = currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE || croppingStickerLayer != null
-        binding.editorDrawCanvas.isDrawingEnabled = (currPrimaryAction == PRIMARY_ACTION_DRAW) && !isCropActive
+        val isCropActive = (currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive) || croppingStickerLayer != null
+        binding.editorDrawCanvas.isDrawingEnabled = (currPrimaryAction == PRIMARY_ACTION_DRAW) && !isCropActive && !isSubtractActive
+        binding.freestyleOverlayView.isEnabled = !isSubtractActive
         binding.editorDrawCanvas.beVisibleIf((currPrimaryAction == PRIMARY_ACTION_DRAW || binding.editorDrawCanvas.hasStrokes()) && !isCropActive)
         binding.freestyleOverlayView.beVisibleIf((isCollageMode || currPrimaryAction == PRIMARY_ACTION_STICKER || binding.freestyleOverlayView.layers.isNotEmpty()) && !isCropActive)
-        binding.btnCompareBeforeAfter.beVisibleIf(!isCropActive && !isCropIntent)
+        binding.subtractOverlayView.beVisibleIf(isSubtractActive)
+        binding.btnCompareBeforeAfter.beVisibleIf(!isCropActive && !isCropIntent && !isSubtractActive)
 
         arrayOf(
             binding.bottomEditorPrimaryActions.bottomPrimaryFilter,
@@ -1182,7 +1321,8 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
         currentPrimaryActionButton?.applyColorFilter(getProperPrimaryColor())
         binding.bottomEditorFilterActions.root.beVisibleIf(currPrimaryAction == PRIMARY_ACTION_FILTER)
-        binding.bottomEditorCropRotateActions.root.beVisibleIf(currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE || croppingStickerLayer != null)
+        binding.bottomEditorCropRotateActions.root.beVisibleIf((currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive) || croppingStickerLayer != null)
+        binding.bottomEditorSubtractActions.root.beVisibleIf(isSubtractActive)
         binding.bottomEditorDrawActions.root.beVisibleIf(currPrimaryAction == PRIMARY_ACTION_DRAW)
         binding.bottomEditorAdjustActions.root.beVisibleIf(currPrimaryAction == PRIMARY_ACTION_ADJUST)
         binding.bottomEditorStickerActions.root.beVisibleIf(currPrimaryAction == PRIMARY_ACTION_STICKER)
@@ -1883,11 +2023,16 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.editorDrawCanvas.restoreOperationsSnapshot(snap.drawOperations)
         binding.freestyleOverlayView.restoreCanvasState(snap.stickerSnapshot)
 
-        val isCropActive = currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE || croppingStickerLayer != null
+        val isCropActive = (currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive) || croppingStickerLayer != null
         binding.editorDrawCanvas.beVisibleIf((currPrimaryAction == PRIMARY_ACTION_DRAW || binding.editorDrawCanvas.hasStrokes()) && !isCropActive)
         binding.freestyleOverlayView.beVisibleIf((isCollageMode || currPrimaryAction == PRIMARY_ACTION_STICKER || binding.freestyleOverlayView.layers.isNotEmpty()) && !isCropActive)
 
         renderWorkingBaseToView()
+        if (isSubtractActive) {
+            val w = filterInitialBitmap?.width ?: previewBaseBitmap?.width ?: 0
+            val h = filterInitialBitmap?.height ?: previewBaseBitmap?.height ?: 0
+            binding.subtractOverlayView.setImageDimensions(w, h)
+        }
         updateCanvasBackgroundToggleText()
         if (currPrimaryAction == PRIMARY_ACTION_ADJUST) {
             updateAdjustSliderUI()
@@ -2077,7 +2222,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     private var canvasOpacity = 1.0f
 
     private fun updateFloatingLayerBar(layer: StickerLayer?) {
-        if (croppingStickerLayer != null || currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE || isCropIntent) {
+        if (croppingStickerLayer != null || currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE || isCropIntent || isSubtractActive) {
             binding.floatingLayerOpacityBar.beGone()
             return
         }
@@ -2276,6 +2421,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
         binding.bottomEditorCropRotateActions.root.beVisible()
         binding.bottomEditorCropRotateActions.bottomResize.beGone()
+        binding.bottomEditorCropRotateActions.bottomSubtract.beGone()
         binding.bottomAspectRatios.root.beGone()
 
         updatePrimaryActionButtons()
@@ -2284,6 +2430,8 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     private fun cancelStickerCrop(keepActive: Boolean = true) {
         val layer = croppingStickerLayer
         croppingStickerLayer = null
+        binding.bottomEditorCropRotateActions.bottomResize.beGoneIf(isCropIntent)
+        binding.bottomEditorCropRotateActions.bottomSubtract.beGoneIf(isCropIntent)
 
         binding.cropImageView.apply {
             beGone()

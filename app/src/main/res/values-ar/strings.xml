@@ -322,4 +322,6 @@
     <string name="add_photo_overlay">+ إضافة صورة</string>
     <string name="set_canvas_photo">الخلفية: صورة</string>
     <string name="compare">مقارنة</string>
+    <string name="subtract">حذف شريط</string>
+    <string name="apply">تطبيق</string>
 </resources>

@@ -353,4 +353,6 @@
     <string name="add_photo_overlay">+ Add Photo Overlay</string>
     <string name="set_canvas_photo">Canvas: Photo</string>
     <string name="compare">Compare</string>
+    <string name="subtract">Subtract</string>
+    <string name="apply">Apply</string>
 </resources>
