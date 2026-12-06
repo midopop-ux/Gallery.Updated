@@ -159,6 +159,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     private var originalFilePath = ""
     private var croppingStickerLayer: StickerLayer? = null
     private var isSubtractActive = false
+    private var isApplyingSubtract = false
 
     private var cropInitialRect: Rect? = null
     private var cropWasModified = false
@@ -224,7 +225,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         setupTopAppBar(binding.editorAppbar, NavigationIcon.Arrow, topBarColor = Color.BLACK)
 
         binding.editorToolbar.setNavigationOnClickListener {
-            if (croppingStickerLayer != null) {
+            if (isSubtractActive) {
+                exitSubtractMode(returnToCrop = true)
+            } else if (croppingStickerLayer != null) {
                 cancelStickerCrop(keepActive = true)
             } else {
                 finish()
@@ -671,7 +674,8 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
     private fun startSaveFlow(overwrite: Boolean) {
         if (isSubtractActive) {
-            exitSubtractMode(returnToCrop = false)
+            applySubtract { startSaveFlow(overwrite) }
+            return
         }
         if (croppingStickerLayer != null) {
             cropImage()
@@ -752,6 +756,10 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun getOriginalBitmap(): Bitmap {
+        if (hasBaseCropApplied && filterInitialBitmap != null && !filterInitialBitmap!!.isRecycled) {
+            return filterInitialBitmap!!.copy(Bitmap.Config.ARGB_8888, true)
+        }
+
         if (isCollageMode) {
             val base = Bitmap.createBitmap(1440, 1920, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(base)
@@ -763,10 +771,6 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                 canvas.drawColor(collageBgColor)
             }
             return base
-        }
-
-        if (hasBaseCropApplied && filterInitialBitmap != null && !filterInitialBitmap!!.isRecycled) {
-            return filterInitialBitmap!!.copy(Bitmap.Config.ARGB_8888, true)
         }
 
         return Glide.with(applicationContext)
@@ -870,7 +874,8 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
     private fun shareImage() {
         if (isSubtractActive) {
-            exitSubtractMode(returnToCrop = false)
+            applySubtract { shareImage() }
+            return
         }
         if (croppingStickerLayer != null || binding.cropImageView.isVisible()) {
             isSharingBitmap = true
@@ -1137,8 +1142,12 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         updatePrimaryActionButtons()
     }
 
-    private fun applySubtract() {
-        if (!isSubtractActive) return
+    private fun applySubtract(onApplied: (() -> Unit)? = null) {
+        if (!isSubtractActive || isApplyingSubtract) return
+        isApplyingSubtract = true
+        binding.bottomEditorSubtractActions.subtractApply.isEnabled = false
+        binding.bottomEditorPrimaryActions.bottomPrimarySave.isEnabled = false
+
         val (normTop, normBottom) = binding.subtractOverlayView.getNormalizedBand()
         val shouldBakeOverlays = hasAnyOverlays() || (isCollageMode && collageBgPhotoBitmap == null)
 
@@ -1176,7 +1185,11 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                 }
             }
 
-            if (isFinishing || isDestroyed) return@launch
+            isApplyingSubtract = false
+            binding.bottomEditorSubtractActions.subtractApply.isEnabled = true
+            binding.bottomEditorPrimaryActions.bottomPrimarySave.isEnabled = true
+            if (isFinishing || isDestroyed || !isSubtractActive) return@launch
+
             if (sliced != null) {
                 pushSessionSnapshot()
                 filterInitialBitmap = sliced
@@ -1199,6 +1212,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                 binding.bottomEditorFilterActions.bottomActionsFilterList.adapter = null
                 binding.editorDrawCanvas.setImageDimensions(sliced.width, sliced.height)
                 exitSubtractMode(returnToCrop = false)
+                onApplied?.invoke()
             } else {
                 toast(R.string.image_editing_failed)
                 exitSubtractMode(returnToCrop = true)
