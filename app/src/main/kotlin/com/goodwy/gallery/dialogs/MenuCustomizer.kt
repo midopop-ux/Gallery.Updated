@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
 import android.view.Menu
@@ -15,6 +17,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.view.menu.MenuItemImpl
+import androidx.core.view.MenuItemCompat
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -32,6 +35,8 @@ data class CustomMenuItem(
 )
 
 object MenuCustomizer {
+
+    private val defaultOrderByTag = HashMap<String, List<String>>()
 
     private fun getPrefKey(menuTag: String) = "menu_customizer_order_$menuTag"
     private fun getHiddenKey(menuTag: String) = "menu_customizer_hidden_$menuTag"
@@ -56,6 +61,9 @@ object MenuCustomizer {
         val itemId: Int,
         val title: CharSequence?,
         val icon: Drawable?,
+        val iconTintList: ColorStateList?,
+        val iconTintMode: PorterDuff.Mode?,
+        val contentDescription: CharSequence?,
         val isVisible: Boolean,
         val isEnabled: Boolean,
         val isCheckable: Boolean,
@@ -69,6 +77,9 @@ object MenuCustomizer {
         val title: CharSequence?,
         val titleCondensed: CharSequence?,
         val icon: Drawable?,
+        val iconTintList: ColorStateList?,
+        val iconTintMode: PorterDuff.Mode?,
+        val contentDescription: CharSequence?,
         val isVisible: Boolean,
         val isEnabled: Boolean,
         val isCheckable: Boolean,
@@ -92,32 +103,58 @@ object MenuCustomizer {
             }
             return flags
         }
-        return MenuItem.SHOW_AS_ACTION_IF_ROOM
+        return try {
+            val cls = item.javaClass
+            val requires = cls.getMethod("requiresActionButton").invoke(item) as? Boolean ?: false
+            val requests = cls.getMethod("requestsActionButton").invoke(item) as? Boolean ?: false
+            val showsText = cls.getMethod("showsTextAsAction").invoke(item) as? Boolean ?: false
+            var flags = when {
+                requires -> MenuItem.SHOW_AS_ACTION_ALWAYS
+                requests -> MenuItem.SHOW_AS_ACTION_IF_ROOM
+                else -> MenuItem.SHOW_AS_ACTION_NEVER
+            }
+            if (showsText) {
+                flags = flags or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+            }
+            flags
+        } catch (_: Exception) {
+            MenuItem.SHOW_AS_ACTION_NEVER
+        }
     }
 
     @SuppressLint("RestrictedApi")
     fun applyMenuCustomization(activity: Activity, menuTag: String, menu: Menu) {
+        if (!defaultOrderByTag.containsKey(menuTag) && menu.size() > 0) {
+            val initialKeys = (0 until menu.size()).mapNotNull { idx ->
+                val it = menu.getItem(idx)
+                if (it.itemId != R.id.menu_customize_options) getItemKey(activity, it.itemId) else null
+            }
+            if (initialKeys.isNotEmpty()) {
+                defaultOrderByTag[menuTag] = initialKeys
+            }
+        }
+
         val prefs: SharedPreferences = activity.getSharedPrefs()
         val orderStr: String = prefs.getString(getPrefKey(menuTag), "") ?: ""
+        val targetKeys: List<String> = if (orderStr.isNotEmpty()) {
+            orderStr.split(",").filter { it.isNotEmpty() }
+        } else {
+            defaultOrderByTag[menuTag].orEmpty()
+        }
 
-        if (orderStr.isNotEmpty()) {
-            val savedKeys = orderStr.split(",").filter { it.isNotEmpty() }
+        if (targetKeys.isNotEmpty()) {
             val currentKeys = (0 until menu.size()).mapNotNull { idx ->
                 val it = menu.getItem(idx)
                 if (it.itemId != R.id.menu_customize_options) getItemKey(activity, it.itemId) else null
             }
 
             // Compute desired key sequence matching currently inflated menu items
-            val keyIndexMap = savedKeys.withIndex().associate { it.value to it.index }
-            val numericIndexMap = mutableMapOf<String, Int>()
-            for ((idx, key) in savedKeys.withIndex()) {
-                numericIndexMap[key] = idx
-            }
+            val keyIndexMap = targetKeys.withIndex().associate { it.value to it.index }
 
             fun resolveRank(itemId: Int, origPos: Int): Int {
                 if (itemId == R.id.menu_customize_options) return Int.MAX_VALUE
                 val key = getItemKey(activity, itemId)
-                return keyIndexMap[key] ?: numericIndexMap[itemId.toString()] ?: (10000 + origPos)
+                return keyIndexMap[key] ?: keyIndexMap[itemId.toString()] ?: (10000 + origPos)
             }
 
             val snapshot = ArrayList<SavedMenuItem>(menu.size())
@@ -144,6 +181,9 @@ object MenuCustomizer {
                                     itemId = s.itemId,
                                     title = s.title,
                                     icon = s.icon,
+                                    iconTintList = MenuItemCompat.getIconTintList(s),
+                                    iconTintMode = MenuItemCompat.getIconTintMode(s),
+                                    contentDescription = MenuItemCompat.getContentDescription(s),
                                     isVisible = s.isVisible,
                                     isEnabled = s.isEnabled,
                                     isCheckable = s.isCheckable,
@@ -162,6 +202,9 @@ object MenuCustomizer {
                         title = item.title,
                         titleCondensed = item.titleCondensed,
                         icon = item.icon,
+                        iconTintList = MenuItemCompat.getIconTintList(item),
+                        iconTintMode = MenuItemCompat.getIconTintMode(item),
+                        contentDescription = MenuItemCompat.getContentDescription(item),
                         isVisible = item.isVisible,
                         isEnabled = item.isEnabled,
                         isCheckable = item.isCheckable,
@@ -184,6 +227,9 @@ object MenuCustomizer {
                         for ((subOrder, s) in item.subItems.withIndex()) {
                             val addedSub = sub.add(s.groupId, s.itemId, subOrder, s.title)
                             addedSub.icon = s.icon
+                            MenuItemCompat.setIconTintList(addedSub, s.iconTintList)
+                            MenuItemCompat.setIconTintMode(addedSub, s.iconTintMode)
+                            MenuItemCompat.setContentDescription(addedSub, s.contentDescription)
                             addedSub.isVisible = s.isVisible
                             addedSub.isEnabled = s.isEnabled
                             addedSub.isCheckable = s.isCheckable
@@ -196,6 +242,9 @@ object MenuCustomizer {
                     }
                     added.titleCondensed = item.titleCondensed
                     added.icon = item.icon
+                    MenuItemCompat.setIconTintList(added, item.iconTintList)
+                    MenuItemCompat.setIconTintMode(added, item.iconTintMode)
+                    MenuItemCompat.setContentDescription(added, item.contentDescription)
                     added.isEnabled = item.isEnabled
                     added.isCheckable = item.isCheckable
                     added.isChecked = item.isChecked
