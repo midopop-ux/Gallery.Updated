@@ -1209,6 +1209,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         val filtered = fileDirItems
             .filter { !getIsPathDirectory(it.path) && it.path.isMediaFile() } as ArrayList
         if (filtered.isEmpty()) {
+            runOnUiThread { refreshItems() }
             return
         }
 

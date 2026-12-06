@@ -313,6 +313,7 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
     override fun tryDeleteFiles(fileDirItems: ArrayList<FileDirItem>, skipRecycleBin: Boolean) {
         val filtered = fileDirItems.filter { File(it.path).isFile && it.path.isMediaFile() } as ArrayList
         if (filtered.isEmpty()) {
+            runOnUiThread { refreshItems() }
             return
         }
 

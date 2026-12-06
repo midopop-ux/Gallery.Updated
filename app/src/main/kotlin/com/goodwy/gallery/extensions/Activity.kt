@@ -95,6 +95,7 @@ fun Activity.launchGesturePlayer(path: String, extras: HashMap<String, Boolean> 
         runOnUiThread {
             Intent(applicationContext, VideoPlayerActivity::class.java).apply {
                 setDataAndType(newUri, mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 for ((key, value) in extras) putExtra(key, value)
                 startActivity(this)
             }
@@ -104,13 +105,13 @@ fun Activity.launchGesturePlayer(path: String, extras: HashMap<String, Boolean> 
 
 fun Activity.openEditor(path: String, forceChooser: Boolean = false) {
     val newPath = path.removePrefix("file://")
-    if (newPath.isVideoFast()) {
+    if (forceChooser) {
+        openEditorIntent(newPath, true, BuildConfig.APPLICATION_ID)
+    } else if (newPath.isVideoFast()) {
         val intent = Intent(this, com.goodwy.gallery.activities.VideoEditorActivity::class.java).apply {
             putExtra("video_path", newPath)
         }
         startActivity(intent)
-    } else if (forceChooser) {
-        openEditorIntent(newPath, true, BuildConfig.APPLICATION_ID)
     } else {
         ensureBackgroundThread {
             val uri = getFinalUriFromPath(newPath, BuildConfig.APPLICATION_ID) ?: return@ensureBackgroundThread
