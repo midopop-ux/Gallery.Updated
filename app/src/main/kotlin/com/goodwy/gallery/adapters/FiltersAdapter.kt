@@ -29,6 +29,18 @@ class FiltersAdapter(val context: Context, val filterItems: ArrayList<FilterItem
 
     fun getCurrentFilter() = currentSelection
 
+    fun selectFilterByName(filterName: String?) {
+        val target = if (filterName.isNullOrEmpty()) {
+            filterItems.firstOrNull()
+        } else {
+            filterItems.firstOrNull { it.filter.name == filterName } ?: filterItems.firstOrNull()
+        } ?: return
+        if (currentSelection != target) {
+            currentSelection = target
+            notifyDataSetChanged()
+        }
+    }
+
     private fun setCurrentFilter(position: Int) {
         val filterItem = filterItems.getOrNull(position) ?: return
         if (currentSelection != filterItem) {

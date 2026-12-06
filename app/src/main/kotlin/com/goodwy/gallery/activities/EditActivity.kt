@@ -105,7 +105,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         const val EXTRA_IS_COLLAGE = "is_collage"
         const val EXTRA_COLLAGE_PATHS = "collage_paths"
         private const val MAX_PREVIEW_DIM = 1080
-        private const val MAX_SESSION_HISTORY = 25
+        private const val MAX_SESSION_HISTORY = 12
     }
 
     private data class EditorSessionSnapshot(
@@ -238,6 +238,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             binding.bottomEditorPrimaryActions.bottomPrimaryCancel.setTextColor(getProperPrimaryColor)
             binding.bottomEditorPrimaryActions.bottomPrimarySave.setTextColor(getProperPrimaryColor)
         }
+        refreshMenuItems()
     }
 
     override fun onBackPressed() {
@@ -264,6 +265,14 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.editorDrawCanvas.mListener = null
         binding.editorDrawCanvas.onBeforeStrokeListener = null
         binding.editorDrawCanvas.onStrokeCommittedListener = null
+        binding.freestyleOverlayView.onLayerSelectedListener = null
+        binding.freestyleOverlayView.onLayersChangedListener = null
+        binding.freestyleOverlayView.onCropRequestedListener = null
+        binding.freestyleOverlayView.onHistoryChangedListener = null
+        binding.freestyleOverlayView.onCommitUnifiedHistoryListener = null
+        binding.subtractOverlayView.onBandChangedListener = null
+        sessionUndoStack.clear()
+        sessionRedoStack.clear()
         adjustExecutor.shutdownNow()
         ColorModeHelper.resetColorMode(this)
     }
@@ -1267,14 +1276,6 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             updateBrushSize(it)
         }
 
-        binding.bottomEditorDrawActions.bottomDrawUndo.setOnClickListener {
-            undoSession()
-        }
-
-        binding.bottomEditorDrawActions.bottomDrawRedo.setOnClickListener {
-            redoSession()
-        }
-
         binding.bottomEditorDrawActions.bottomDrawEraser.setOnClickListener { eraserClicked() }
         binding.bottomEditorDrawActions.bottomDrawEraser.setOnLongClickListener {
             toast(R.string.eraser)
@@ -1460,7 +1461,27 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         binding.bottomEditorFilterActions.bottomActionsFilterList.adapter = adapter
+        adapter.selectFilterByName((lastFilterLayer?.currentFilter ?: currentAppliedFilter)?.name)
         adapter.notifyDataSetChanged()
+    }
+
+    private fun syncFilterSelectionUI() {
+        if (currPrimaryAction != PRIMARY_ACTION_FILTER) return
+        val activeLayer = binding.freestyleOverlayView.activeLayer
+            ?: if (isCollageMode && collageBgPhotoBitmap == null) binding.freestyleOverlayView.layers.lastOrNull() else null
+        if (activeLayer != null) {
+            if (lastFilterLayer != activeLayer || binding.bottomEditorFilterActions.bottomActionsFilterList.adapter == null) {
+                setupFiltersAdapterForLayer(activeLayer)
+            } else {
+                getFiltersAdapter()?.selectFilterByName(activeLayer.currentFilter?.name)
+            }
+        } else {
+            if (lastFilterLayer != null || binding.bottomEditorFilterActions.bottomActionsFilterList.adapter == null) {
+                setupFiltersAdapterForBase()
+            } else {
+                getFiltersAdapter()?.selectFilterByName(currentAppliedFilter?.name)
+            }
+        }
     }
 
     private fun applyFilter(filterItem: FilterItem) {
@@ -1964,9 +1985,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         val showUndo = sessionUndoStack.isNotEmpty()
         binding.editorToolbar.menu.findItem(R.id.undo)?.apply {
             isEnabled = showUndo
-            val drawableId = if (showUndo) R.drawable.ic_undo_vector else R.drawable.ic_undo_gray
-            val iconColor = if (baseConfig.topAppBarColorIcon) getProperPrimaryColor() else Color.WHITE
-            val drawable = resources.getColoredDrawableWithColor(this@EditActivity, drawableId, iconColor)
+            val baseColor = if (baseConfig.topAppBarColorIcon) getProperPrimaryColor() else Color.WHITE
+            val iconColor = if (showUndo) baseColor else baseColor.adjustAlpha(0.30f)
+            val drawable = resources.getColoredDrawableWithColor(this@EditActivity, R.drawable.ic_undo_vector, iconColor)
             icon = drawable
         }
     }
@@ -1975,9 +1996,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         val showRedo = sessionRedoStack.isNotEmpty()
         binding.editorToolbar.menu.findItem(R.id.redo)?.apply {
             isEnabled = showRedo
-            val drawableId = if (showRedo) R.drawable.ic_redo_vector else R.drawable.ic_redo_gray
-            val iconColor = if (baseConfig.topAppBarColorIcon) getProperPrimaryColor() else Color.WHITE
-            val drawable = resources.getColoredDrawableWithColor(this@EditActivity, drawableId, iconColor)
+            val baseColor = if (baseConfig.topAppBarColorIcon) getProperPrimaryColor() else Color.WHITE
+            val iconColor = if (showRedo) baseColor else baseColor.adjustAlpha(0.30f)
+            val drawable = resources.getColoredDrawableWithColor(this@EditActivity, R.drawable.ic_redo_vector, iconColor)
             icon = drawable
         }
     }
@@ -2023,6 +2044,17 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun restoreSessionSnapshot(snap: EditorSessionSnapshot) {
+        if (croppingStickerLayer != null) {
+            croppingStickerLayer = null
+            binding.cropImageView.apply {
+                beGone()
+                setImageBitmap(null)
+            }
+            binding.bottomEditorCropRotateActions.bottomResize.beGoneIf(isCropIntent)
+            binding.bottomEditorCropRotateActions.bottomSubtract.beGoneIf(isCropIntent)
+            currPrimaryAction = PRIMARY_ACTION_STICKER
+        }
+
         filterInitialBitmap = snap.baseBitmap
         previewBaseBitmap = snap.previewBitmap
         currentAppliedFilter = snap.appliedFilter
@@ -2034,23 +2066,30 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         resizeWidth = snap.resizeWidth
         resizeHeight = snap.resizeHeight
 
+        renderWorkingBaseToView()
+        val isCropActive = currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive && croppingStickerLayer == null
+
         binding.editorDrawCanvas.restoreOperationsSnapshot(snap.drawOperations)
         binding.freestyleOverlayView.restoreCanvasState(snap.stickerSnapshot)
 
-        val isCropActive = (currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive) || croppingStickerLayer != null
         binding.editorDrawCanvas.beVisibleIf((currPrimaryAction == PRIMARY_ACTION_DRAW || binding.editorDrawCanvas.hasStrokes()) && !isCropActive)
+        binding.editorDrawCanvas.postInvalidate()
         binding.freestyleOverlayView.beVisibleIf((isCollageMode || currPrimaryAction == PRIMARY_ACTION_STICKER || binding.freestyleOverlayView.layers.isNotEmpty()) && !isCropActive)
+        binding.freestyleOverlayView.postInvalidate()
 
-        renderWorkingBaseToView()
-        if (isSubtractActive) {
+        if (isCropActive) {
+            loadCropImageView()
+        } else if (isSubtractActive) {
             val w = filterInitialBitmap?.width ?: previewBaseBitmap?.width ?: 0
             val h = filterInitialBitmap?.height ?: previewBaseBitmap?.height ?: 0
             binding.subtractOverlayView.setImageDimensions(w, h)
         }
+
         updateCanvasBackgroundToggleText()
         if (currPrimaryAction == PRIMARY_ACTION_ADJUST) {
             updateAdjustSliderUI()
         }
+        syncFilterSelectionUI()
         updateFloatingLayerBar(binding.freestyleOverlayView.activeLayer)
         refreshMenuItems()
     }
@@ -2256,7 +2295,12 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             binding.floatingOpacityValue.text = "$op%"
             layerButtons.forEach { it.beVisible() }
         } else {
-            val hasCanvasImage = (!isCollageMode && (filterInitialBitmap != null || previewBaseBitmap != null)) ||
+            if (!isCollageMode && binding.freestyleOverlayView.layers.isEmpty() && canvasOpacity < 1.0f) {
+                canvasOpacity = 1.0f
+                binding.defaultImageView.alpha = 1.0f
+            }
+            val hasCanvasImage = (!isCollageMode && binding.freestyleOverlayView.layers.isNotEmpty() &&
+                (filterInitialBitmap != null || previewBaseBitmap != null)) ||
                 (isCollageMode && collageBgPhotoBitmap != null)
             if (hasCanvasImage) {
                 binding.floatingLayerOpacityBar.beVisible()
@@ -2283,7 +2327,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                     if (active != null) {
                         active.opacity = progress / 100f
                         overlay.invalidate()
-                    } else if (!isCollageMode || collageBgPhotoBitmap != null) {
+                    } else if ((!isCollageMode && overlay.layers.isNotEmpty()) || (isCollageMode && collageBgPhotoBitmap != null)) {
                         canvasOpacity = progress / 100f
                         binding.defaultImageView.alpha = canvasOpacity
                     }

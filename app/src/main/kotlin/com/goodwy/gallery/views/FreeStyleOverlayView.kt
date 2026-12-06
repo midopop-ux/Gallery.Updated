@@ -483,7 +483,9 @@ class FreeStyleOverlayView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 val layer = activeLayer ?: return false
 
-                if (!hasMovedHandle && Math.hypot((touchX - handleTouchStartX).toDouble(), (touchY - handleTouchStartY).toDouble()) > 10f * density) {
+                if (currentMode == MODE_SCALE && !hasMovedHandle &&
+                    Math.hypot((touchX - handleTouchStartX).toDouble(), (touchY - handleTouchStartY).toDouble()) > 10f * density
+                ) {
                     hasMovedHandle = true
                 }
 
@@ -622,7 +624,7 @@ class FreeStyleOverlayView @JvmOverloads constructor(
 
         var snapped = false
         val normRot = ((layer.rotation % 180f) + 180f) % 180f
-        val isAxisAligned = normRot < 0.5f || Math.abs(normRot - 180f) < 0.5f || Math.abs(normRot - 90f) < 0.5f
+        val isAxisAligned = normRot < 0.5f || Math.abs(normRot - 180f) < 0.5f
 
         if (isAxisAligned && Math.abs(sinR) < 0.01f) {
             val dir = sign * if (cosR >= 0f) 1f else -1f

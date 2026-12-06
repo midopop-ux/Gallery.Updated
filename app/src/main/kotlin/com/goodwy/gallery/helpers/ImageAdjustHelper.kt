@@ -74,11 +74,7 @@ object ImageAdjustHelper {
 
         // 3. Saturation
         if (params.saturation != 0f) {
-            val sScale = if (params.saturation > 0) {
-                1f + (params.saturation / 100f) * 1.0f
-            } else {
-                1f + (params.saturation / 100f) * 1.0f
-            }
+            val sScale = 1f + (params.saturation / 100f)
             val sMatrix = ColorMatrix()
             sMatrix.setSaturation(sScale.coerceAtLeast(0f))
             totalMatrix.postConcat(sMatrix)
