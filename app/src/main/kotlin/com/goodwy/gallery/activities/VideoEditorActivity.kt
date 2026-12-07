@@ -6,6 +6,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.media.MediaCodecInfo
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -17,17 +20,25 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.canhub.cropper.CropImageView
 import com.goodwy.commons.extensions.getAlertDialogBuilder
 import com.goodwy.commons.extensions.getFilenameFromPath
@@ -40,8 +51,11 @@ import com.goodwy.gallery.databinding.ActivityVideoEditorBinding
 import com.google.android.material.button.MaterialButton
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 class VideoEditorActivity : SimpleActivity() {
 
@@ -51,6 +65,8 @@ class VideoEditorActivity : SimpleActivity() {
     private var durationMs: Long = 0L
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
+    private var sourceVideoMimeType: String? = null
+    private var sourceVideoBitrate: Int = 0
 
     private var startCutMs: Long = 0L
     private var endCutMs: Long = 0L
@@ -91,17 +107,78 @@ class VideoEditorActivity : SimpleActivity() {
     }
 
     private fun extractVideoMetadata() {
+        var retrieverBitrate = 0
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(videoPath)
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            videoWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            videoHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            retrieverBitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
+
+            val isRotated90 = rotation == 90 || rotation == 270
+            videoWidth = if (isRotated90) rawHeight else rawWidth
+            videoHeight = if (isRotated90) rawWidth else rawHeight
         } catch (e: Exception) {
             e.printStackTrace()
         } finally {
             try { retriever.release() } catch (_: Exception) {}
         }
+
+        var videoTrackBitrate = 0
+        var hasAudioTrack = false
+        var audioTrackBitrate = 128_000
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(videoPath)
+            var foundVideo = false
+            var foundAudio = false
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (!foundVideo && mime.startsWith("video/")) {
+                    foundVideo = true
+                    sourceVideoMimeType = mime
+                    if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                        videoTrackBitrate = format.getInteger(MediaFormat.KEY_BIT_RATE)
+                    }
+                } else if (!foundAudio && mime.startsWith("audio/")) {
+                    foundAudio = true
+                    hasAudioTrack = true
+                    if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                        val abr = format.getInteger(MediaFormat.KEY_BIT_RATE)
+                        if (abr > 0) {
+                            audioTrackBitrate = abr
+                        }
+                    }
+                }
+                if (foundVideo && foundAudio) break
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            try { extractor.release() } catch (_: Exception) {}
+        }
+
+        sourceVideoBitrate = if (videoTrackBitrate > 0) {
+            videoTrackBitrate
+        } else {
+            val totalBitrate = if (retrieverBitrate > 0) {
+                retrieverBitrate
+            } else if (durationMs > 0L) {
+                ((File(videoPath).length() * 8000L) / durationMs).toInt()
+            } else {
+                0
+            }
+            if (totalBitrate > 0) {
+                val estAudio = if (hasAudioTrack) audioTrackBitrate else 0
+                (totalBitrate - estAudio).coerceAtLeast((totalBitrate * 0.75).toInt())
+            } else {
+                0
+            }
+        }
+
         startCutMs = 0L
         endCutMs = durationMs
     }
@@ -372,7 +449,8 @@ class VideoEditorActivity : SimpleActivity() {
             try { retriever.release() } catch (_: Exception) {}
         }
 
-        if (frameBitmap == null) {
+        val safeFrame = frameBitmap
+        if (safeFrame == null) {
             toast("Could not extract frame for cropping")
             return
         }
@@ -382,7 +460,7 @@ class VideoEditorActivity : SimpleActivity() {
         val btnCancel = cropView.findViewById<MaterialButton>(R.id.btnCancelInteractiveCrop)
         val btnApply = cropView.findViewById<MaterialButton>(R.id.btnApplyInteractiveCrop)
 
-        cropImageView.setImageBitmap(frameBitmap)
+        cropImageView.setImageBitmap(safeFrame)
         cropImageView.setFixedAspectRatio(false)
 
         val dialog = getAlertDialogBuilder()
@@ -396,8 +474,32 @@ class VideoEditorActivity : SimpleActivity() {
         btnApply.setOnClickListener {
             val rect = cropImageView.cropRect
             if (rect != null) {
-                selectedCropRect = rect
-                toast("Crop applied: ${rect.width()}x${rect.height()}")
+                val bmpW = safeFrame.width.coerceAtLeast(1)
+                val bmpH = safeFrame.height.coerceAtLeast(1)
+                val dispW = if (videoWidth > 0) videoWidth else bmpW
+                val dispH = if (videoHeight > 0) videoHeight else bmpH
+                val scaleX = dispW.toFloat() / bmpW.toFloat()
+                val scaleY = dispH.toFloat() / bmpH.toFloat()
+
+                val mappedLeft = (rect.left * scaleX).roundToInt().coerceIn(0, max(0, dispW - 2))
+                val mappedTop = (rect.top * scaleY).roundToInt().coerceIn(0, max(0, dispH - 2))
+                val mappedRight = (rect.right * scaleX).roundToInt().coerceIn(mappedLeft + 2, dispW)
+                val mappedBottom = (rect.bottom * scaleY).roundToInt().coerceIn(mappedTop + 2, dispH)
+
+                val rawW = (mappedRight - mappedLeft).coerceIn(2, dispW)
+                val rawH = (mappedBottom - mappedTop).coerceIn(2, dispH)
+                val evenW = (rawW and 1.inv()).coerceAtLeast(2)
+                val evenH = (rawH and 1.inv()).coerceAtLeast(2)
+                val left = (mappedLeft and 1.inv()).coerceIn(0, max(0, dispW - evenW))
+                val top = (mappedTop and 1.inv()).coerceIn(0, max(0, dispH - evenH))
+                val finalRect = Rect(left, top, left + evenW, top + evenH)
+
+                selectedCropRect = if (finalRect.width() >= dispW - 2 && finalRect.height() >= dispH - 2) {
+                    null
+                } else {
+                    finalRect
+                }
+                toast("Crop applied: ${finalRect.width()}x${finalRect.height()}")
             }
             dialog.dismiss()
         }
@@ -456,8 +558,7 @@ class VideoEditorActivity : SimpleActivity() {
 
             val parent = videoPath.getParentPath()
             val baseName = videoPath.getFilenameFromPath().substringBeforeLast('.')
-            val ext = videoPath.substringAfterLast('.', "mp4")
-            val outputPath = File(parent, "${baseName}_edited.$ext").absolutePath
+            val outputPath = File(parent, "${baseName}_edited.mp4").absolutePath
 
             val progressDialog = ProgressDialog(this).apply {
                 setMessage(getString(com.goodwy.commons.R.string.saving))
@@ -470,7 +571,9 @@ class VideoEditorActivity : SimpleActivity() {
                 outputPath = outputPath,
                 startMs = startCutMs,
                 endMs = endCutMs,
-                cropRect = selectedCropRect
+                cropRect = selectedCropRect,
+                speed = selectedSpeed,
+                removeAudio = isMuted
             ) { success ->
                 runOnUiThread {
                     try { progressDialog.dismiss() } catch (_: Exception) {}
@@ -488,45 +591,96 @@ class VideoEditorActivity : SimpleActivity() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun transformVideo(
         inputPath: String,
         outputPath: String,
         startMs: Long,
         endMs: Long,
         cropRect: Rect?,
+        speed: Float,
+        removeAudio: Boolean,
         onComplete: (Boolean) -> Unit
     ) {
         try {
-            val clippingConfig = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(startMs)
-                .setEndPositionMs(endMs)
-                .build()
-
-            val mediaItem = MediaItem.Builder()
+            val isTrimmed = startMs > 0L || (durationMs > 0L && endMs < durationMs - 50L)
+            val mediaItemBuilder = MediaItem.Builder()
                 .setUri(Uri.fromFile(File(inputPath)))
-                .setClippingConfiguration(clippingConfig)
-                .build()
+
+            if (isTrimmed) {
+                val clippingConfig = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs)
+                    .setEndPositionMs(endMs)
+                    .build()
+                mediaItemBuilder.setClippingConfiguration(clippingConfig)
+            }
+            val mediaItem = mediaItemBuilder.build()
 
             val videoEffects = mutableListOf<Effect>()
+            var cropW = videoWidth
+            var cropH = videoHeight
+            var areaRatio = 1.0
+
             if (cropRect != null && videoWidth > 0 && videoHeight > 0) {
                 val left = (cropRect.left.toFloat() / videoWidth) * 2f - 1f
                 val right = (cropRect.right.toFloat() / videoWidth) * 2f - 1f
                 val top = 1f - (cropRect.top.toFloat() / videoHeight) * 2f
                 val bottom = 1f - (cropRect.bottom.toFloat() / videoHeight) * 2f
                 videoEffects.add(Crop(left, right, bottom, top))
+                cropW = cropRect.width().coerceAtLeast(2)
+                cropH = cropRect.height().coerceAtLeast(2)
+                areaRatio = ((cropW.toDouble() * cropH.toDouble()) /
+                    (videoWidth.toDouble() * videoHeight.toDouble())).coerceIn(0.05, 1.0)
             }
 
-            val editedMediaItem = EditedMediaItem.Builder(mediaItem)
+            val editedBuilder = EditedMediaItem.Builder(mediaItem)
                 .setEffects(Effects(emptyList(), videoEffects))
-                .build()
+                .setRemoveAudio(removeAudio)
+
+            if (abs(speed - 1.0f) > 0.01f) {
+                val constantSpeed = speed
+                editedBuilder.setSpeed(object : SpeedProvider {
+                    override fun getSpeed(presentationTimeUs: Long): Float = constantSpeed
+
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+                })
+            }
+
+            val editedMediaItem = editedBuilder.build()
 
             val outputFile = File(outputPath)
             if (outputFile.exists()) {
                 outputFile.delete()
             }
 
+            val speedScale = speed.toDouble().pow(0.4).coerceIn(0.75, 1.35)
+            val targetBitrate = if (sourceVideoBitrate > 0) {
+                val rawTarget = (sourceVideoBitrate.toDouble() * areaRatio.pow(0.8) * speedScale * 1.08).roundToInt()
+                val minAllowed = min(sourceVideoBitrate, 300_000)
+                val maxAllowed = min((sourceVideoBitrate * 1.15).roundToInt(), 50_000_000)
+                rawTarget.coerceIn(minAllowed, maxAllowed)
+            } else {
+                val pixels = max(1L, cropW.toLong() * cropH.toLong())
+                (pixels * 5L).coerceIn(1_500_000L, 20_000_000L).toInt()
+            }
+
+            val videoEncoderSettings = VideoEncoderSettings.Builder()
+                .setBitrate(targetBitrate)
+                .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                .build()
+
+            val encoderFactory = DefaultEncoderFactory.Builder(this)
+                .setRequestedVideoEncoderSettings(videoEncoderSettings)
+                .setEnableFallback(true)
+                .build()
+
+            val muxerFactory = InAppMp4Muxer.Factory()
+                .setAttemptStreamableOutputEnabled(false)
+
             val mainHandler = Handler(Looper.getMainLooper())
-            val transformer = Transformer.Builder(this)
+            val transformerBuilder = Transformer.Builder(this)
+                .setEncoderFactory(encoderFactory)
+                .setMuxerFactory(muxerFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         mainHandler.post { onComplete(true) }
@@ -541,7 +695,12 @@ class VideoEditorActivity : SimpleActivity() {
                         mainHandler.post { onComplete(false) }
                     }
                 })
-                .build()
+
+            if (sourceVideoMimeType == MimeTypes.VIDEO_H265 || sourceVideoMimeType == MimeTypes.VIDEO_H264) {
+                transformerBuilder.setVideoMimeType(sourceVideoMimeType!!)
+            }
+
+            val transformer = transformerBuilder.build()
 
             mainHandler.post {
                 try {
