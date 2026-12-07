@@ -12,6 +12,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.PictureDrawable
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -1733,11 +1734,44 @@ fun Context.getFileDateTakens(paths: Collection<String>): Map<String, Long> {
     return result
 }
 
+private fun getWebpLossyFormat(): CompressFormat {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        CompressFormat.WEBP_LOSSY
+    } else {
+        @Suppress("DEPRECATION")
+        CompressFormat.WEBP
+    }
+}
+
+fun String.getModernCompressionFormat(): CompressFormat {
+    return when {
+        endsWith(".png", true) -> CompressFormat.PNG
+        endsWith(".webp", true) -> getWebpLossyFormat()
+        else -> CompressFormat.JPEG
+    }
+}
+
+fun getOptimalPhotoCompressionQuality(
+    format: CompressFormat,
+    sourceFileBytes: Long = -1L,
+    sourcePixels: Long = -1L
+): Int {
+    if (format == CompressFormat.PNG) return 100
+    if (format == CompressFormat.JPEG) {
+        if (sourceFileBytes > 0L && sourcePixels > 0L) {
+            val bpp = sourceFileBytes.toDouble() / sourcePixels.toDouble()
+            if (bpp < 0.14) return 92
+        }
+        return 95
+    }
+    return 92
+}
+
 fun Context.getCompressionFormatFromUri(uri: Uri): CompressFormat {
     val type = getMimeTypeFromUri(uri)
     return when {
         type.equals("image/png", true) -> CompressFormat.PNG
-        type.equals("image/webp", true) -> CompressFormat.WEBP
+        type.equals("image/webp", true) -> getWebpLossyFormat()
         else -> CompressFormat.JPEG
     }
 }

@@ -4,8 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Bitmap.CompressFormat
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
@@ -23,6 +26,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.isInvisible
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.lifecycleScope
 import kotlin.math.roundToInt
@@ -52,6 +56,8 @@ import com.goodwy.gallery.extensions.config
 import com.goodwy.gallery.extensions.writeExif
 import com.goodwy.gallery.extensions.ensureWritablePath
 import com.goodwy.gallery.extensions.getCompressionFormatFromUri
+import com.goodwy.gallery.extensions.getModernCompressionFormat
+import com.goodwy.gallery.extensions.getOptimalPhotoCompressionQuality
 import com.goodwy.gallery.extensions.readExif
 import com.goodwy.gallery.extensions.proposeNewFilePath
 import com.goodwy.gallery.extensions.resolveUriScheme
@@ -164,6 +170,11 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     private var cropInitialRect: Rect? = null
     private var cropWasModified = false
     private var cropSnapshotBaked = false
+    private var cropUsedPreviewBitmap = false
+    private var originalFileSizeBytes: Long = -1L
+    private var originalFullWidth: Int = 0
+    private var originalFullHeight: Int = 0
+    private var originalIsJpeg: Boolean = false
 
     private val sessionUndoStack = ArrayDeque<EditorSessionSnapshot>()
     private val sessionRedoStack = ArrayDeque<EditorSessionSnapshot>()
@@ -374,13 +385,19 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             } else {
                 getRealPathFromURI(uri!!) ?: uri?.path ?: ""
             }
+            val exif = readExif(uri!!)
+            val orientation = exif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            ) ?: ExifInterface.ORIENTATION_NORMAL
             if (srcPath.isNotEmpty()) {
                 originalFilePath = srcPath
                 val file = File(srcPath)
                 if (file.exists()) {
                     originalLastModified = file.lastModified()
+                    originalFileSizeBytes = file.length()
+                    originalIsJpeg = srcPath.endsWith(".jpg", true) || srcPath.endsWith(".jpeg", true)
                 }
-                val exif = readExif(uri!!)
                 val dateString = exif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
                     ?: exif?.getAttribute(ExifInterface.TAG_DATETIME)
                 if (dateString != null) {
@@ -390,6 +407,24 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                 if (originalDateTaken == 0L) {
                     originalDateTaken = originalLastModified
                 }
+            }
+            if (originalFileSizeBytes <= 0L) {
+                originalFileSizeBytes = contentResolver.openAssetFileDescriptor(uri!!, "r")?.use { it.length } ?: -1L
+                if (!originalIsJpeg) {
+                    originalIsJpeg = getMimeTypeFromUri(uri!!).equals("image/jpeg", true)
+                }
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri!!)?.use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
+            }
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                val swapped = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                    orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                    orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                    orientation == ExifInterface.ORIENTATION_TRANSVERSE
+                originalFullWidth = if (swapped) bounds.outHeight else bounds.outWidth
+                originalFullHeight = if (swapped) bounds.outWidth else bounds.outHeight
             }
         } catch (_: Exception) {}
 
@@ -584,10 +619,13 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.cropImageView.apply {
             beVisible()
             if (overlaysPresent || hasBaseCropApplied) {
+                cropUsedPreviewBitmap = true
                 setImageBitmap(renderFinalBitmapSync(fullResolution = false, autoCropToBounds = false))
             } else if (isUriValid(uri)) {
+                cropUsedPreviewBitmap = false
                 setImageUriAsync(uri)
             } else if (filterInitialBitmap != null) {
+                cropUsedPreviewBitmap = false
                 setImageBitmap(filterInitialBitmap)
             }
             guidelines = CropImageView.Guidelines.ON
@@ -604,8 +642,78 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
     }
 
+    private fun cropFullResolutionFromPreviewSync(
+        previewCropRect: Rect,
+        previewWholeRect: Rect,
+        rotatedDegrees: Int,
+        flipH: Boolean,
+        flipV: Boolean
+    ): Bitmap? {
+        if (previewWholeRect.width() <= 0 || previewWholeRect.height() <= 0) return null
+        val fullSrc = renderFinalBitmapSync(fullResolution = true, autoCropToBounds = false)
+        val scaleX = fullSrc.width.toFloat() / previewWholeRect.width().toFloat()
+        val scaleY = fullSrc.height.toFloat() / previewWholeRect.height().toFloat()
+
+        val left = (previewCropRect.left * scaleX).roundToInt().coerceIn(0, max(0, fullSrc.width - 1))
+        val top = (previewCropRect.top * scaleY).roundToInt().coerceIn(0, max(0, fullSrc.height - 1))
+        val right = (previewCropRect.right * scaleX).roundToInt().coerceIn(left + 1, fullSrc.width)
+        val bottom = (previewCropRect.bottom * scaleY).roundToInt().coerceIn(top + 1, fullSrc.height)
+        val cropW = right - left
+        val cropH = bottom - top
+        if (cropW <= 0 || cropH <= 0) return null
+
+        val matrix = Matrix().apply {
+            setRotate(rotatedDegrees.toFloat(), fullSrc.width / 2f, fullSrc.height / 2f)
+            postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+        }
+        var result = Bitmap.createBitmap(fullSrc, left, top, cropW, cropH, matrix, true)
+        if (result === fullSrc) {
+            result = fullSrc.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        return result
+    }
+
+    private fun cropActiveImage() {
+        if (croppingStickerLayer == null && cropUsedPreviewBitmap) {
+            val previewCropRect = binding.cropImageView.cropRect?.let { Rect(it) }
+            val previewWholeRect = binding.cropImageView.wholeImageRect?.let { Rect(it) }
+            if (previewCropRect == null || previewWholeRect == null) {
+                cropImage()
+                return
+            }
+            val rotatedDegrees = binding.cropImageView.rotatedDegrees
+            val flipH = binding.cropImageView.isFlippedHorizontally
+            val flipV = binding.cropImageView.isFlippedVertically
+
+            val progressBar = binding.cropImageView.findViewById<View>(com.canhub.cropper.R.id.CropProgressBar)
+            progressBar?.isInvisible = false
+            lifecycleScope.launch {
+                var cropError: Exception? = null
+                val cropped = withContext(Dispatchers.Default) {
+                    try {
+                        cropFullResolutionFromPreviewSync(
+                            previewCropRect,
+                            previewWholeRect,
+                            rotatedDegrees,
+                            flipH,
+                            flipV
+                        )
+                    } catch (e: Exception) {
+                        cropError = e
+                        null
+                    }
+                }
+                progressBar?.isInvisible = true
+                onImageCropped(cropped, cropError)
+            }
+        } else {
+            cropImage()
+        }
+    }
+
     private fun commitBaseCropIfModified(onDone: () -> Unit) {
         if (isCropIntent || croppingStickerLayer != null || !binding.cropImageView.isVisible()) {
+            cropUsedPreviewBitmap = false
             binding.cropImageView.beGone()
             binding.cropImageView.setImageBitmap(null)
             onDone()
@@ -613,20 +721,40 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         val currentRect = binding.cropImageView.cropRect
-        val rotChanged = binding.cropImageView.rotatedDegrees != 0
+        val rotChanged = binding.cropImageView.rotatedDegrees != 0 ||
+            binding.cropImageView.isFlippedHorizontally ||
+            binding.cropImageView.isFlippedVertically
         val rectChanged = cropInitialRect != null && currentRect != null && currentRect != cropInitialRect
 
         if (!cropWasModified && !rotChanged && !rectChanged) {
+            cropUsedPreviewBitmap = false
             binding.cropImageView.beGone()
             binding.cropImageView.setImageBitmap(null)
             onDone()
             return
         }
 
+        val useFullRes = cropUsedPreviewBitmap
+        val previewCropRect = currentRect?.let { Rect(it) }
+        val previewWholeRect = binding.cropImageView.wholeImageRect?.let { Rect(it) }
+        val rotatedDegrees = binding.cropImageView.rotatedDegrees
+        val flipH = binding.cropImageView.isFlippedHorizontally
+        val flipV = binding.cropImageView.isFlippedVertically
+
         lifecycleScope.launch {
             val cropped = withContext(Dispatchers.Default) {
                 try {
-                    binding.cropImageView.getCroppedImage()
+                    if (useFullRes && previewCropRect != null && previewWholeRect != null) {
+                        cropFullResolutionFromPreviewSync(
+                            previewCropRect,
+                            previewWholeRect,
+                            rotatedDegrees,
+                            flipH,
+                            flipV
+                        )
+                    } else {
+                        binding.cropImageView.getCroppedImage()
+                    }
                 } catch (_: Exception) {
                     null
                 }
@@ -655,6 +783,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                     }
                     binding.editorDrawCanvas.setImageDimensions(cropped.width, cropped.height)
                 }
+                cropUsedPreviewBitmap = false
                 binding.cropImageView.beGone()
                 binding.cropImageView.setImageBitmap(null)
                 onDone()
@@ -693,7 +822,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         overwriteRequested = overwrite
         setOldExif()
         when {
-            binding.cropImageView.isVisible() -> cropImage()
+            binding.cropImageView.isVisible() -> cropActiveImage()
             else -> saveFilteredImage(overwrite)
         }
     }
@@ -888,7 +1017,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
         if (croppingStickerLayer != null || binding.cropImageView.isVisible()) {
             isSharingBitmap = true
-            cropImage()
+            cropActiveImage()
             return
         }
 
@@ -1662,11 +1791,30 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
     private fun getAreaSize(): Point? {
         val rect = binding.cropImageView.cropRect ?: return null
+        var cropW = rect.width()
+        var cropH = rect.height()
+        if (cropUsedPreviewBitmap) {
+            val wholeRect = binding.cropImageView.wholeImageRect
+            if (wholeRect != null && wholeRect.width() > 0 && wholeRect.height() > 0) {
+                val (fullW, fullH) = when {
+                    hasBaseCropApplied && filterInitialBitmap != null && !filterInitialBitmap!!.isRecycled ->
+                        Pair(filterInitialBitmap!!.width, filterInitialBitmap!!.height)
+                    isCollageMode ->
+                        Pair(collageBgPhotoBitmap?.width ?: 1440, collageBgPhotoBitmap?.height ?: 1920)
+                    originalFullWidth > 0 && originalFullHeight > 0 ->
+                        Pair(originalFullWidth, originalFullHeight)
+                    else ->
+                        Pair(wholeRect.width(), wholeRect.height())
+                }
+                cropW = (cropW.toFloat() * fullW / wholeRect.width()).roundToInt().coerceAtLeast(1)
+                cropH = (cropH.toFloat() * fullH / wholeRect.height()).roundToInt().coerceAtLeast(1)
+            }
+        }
         val rotation = binding.cropImageView.rotatedDegrees
         return if (rotation == 0 || rotation == 180) {
-            Point(rect.width(), rect.height())
+            Point(cropW, cropH)
         } else {
-            Point(rect.height(), rect.width())
+            Point(cropH, cropW)
         }
     }
 
@@ -1849,6 +1997,14 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
     }
 
+    private fun getEditSaveQuality(format: CompressFormat): Int {
+        val useSourceMetrics = !isCollageMode && originalIsJpeg && originalFileSizeBytes > 0L &&
+            originalFullWidth > 0 && originalFullHeight > 0
+        val srcBytes = if (useSourceMetrics) originalFileSizeBytes else -1L
+        val srcPixels = if (useSourceMetrics) originalFullWidth.toLong() * originalFullHeight.toLong() else -1L
+        return getOptimalPhotoCompressionQuality(format, srcBytes, srcPixels)
+    }
+
     private fun saveBitmapToFile(file: File, bitmap: Bitmap, out: OutputStream, showSavingToast: Boolean) {
         AppLogger.recordAction("saveBitmapToFile started: ${file.absolutePath} (showSavingToast: $showSavingToast)")
         if (showSavingToast) {
@@ -1860,11 +2016,13 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         out.use {
+            val format = file.absolutePath.getModernCompressionFormat()
+            val quality = getEditSaveQuality(format)
             if (resizeWidth > 0 && resizeHeight > 0) {
-                val resized = bitmap.scale(resizeWidth, resizeHeight, false)
-                resized.compress(file.absolutePath.getCompressionFormat(), 90, out)
+                val resized = bitmap.scale(resizeWidth, resizeHeight, true)
+                resized.compress(format, quality, out)
             } else {
-                bitmap.compress(file.absolutePath.getCompressionFormat(), 90, out)
+                bitmap.compress(format, quality, out)
             }
         }
 
@@ -1935,7 +2093,8 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                     return@ensureBackgroundThread
                 }
 
-                val quality = if (isCropCommit) 100 else 90
+                val format = getCompressionFormatFromUri(uri)
+                val quality = getEditSaveQuality(format)
                 val bitmapToSave = if (resizeWidth > 0 && resizeHeight > 0 && (bitmap.width != resizeWidth || bitmap.height != resizeHeight)) {
                     try {
                         Bitmap.createScaledBitmap(bitmap, resizeWidth, resizeHeight, true)
@@ -1945,8 +2104,10 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                 } else {
                     bitmap
                 }
-                bitmapToSave.compress(getCompressionFormatFromUri(uri), quality, out)
+                bitmapToSave.compress(format, quality, out)
                 out.flush()
+                out.close()
+                out = null
                 writeExif(oldExif, uri)
 
                 val realPath = getPathFromUri(uri)
@@ -2450,6 +2611,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         if (layer.bitmap.isRecycled) return
 
         croppingStickerLayer = layer
+        cropUsedPreviewBitmap = false
         currPrimaryAction = PRIMARY_ACTION_CROP_ROTATE
 
         binding.defaultImageView.beGone()

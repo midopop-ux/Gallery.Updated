@@ -1117,9 +1117,19 @@ fun BaseSimpleActivity.launchResizeImageDialog(path: String, callback: (() -> Un
 }
 
 fun BaseSimpleActivity.resizeImage(oldPath: String, newPath: String, size: Point, callback: (success: Boolean) -> Unit) {
-    var oldExif: ExifInterface?
-    val inputStream = contentResolver.openInputStream(Uri.fromFile(File(oldPath)))
-    oldExif = ExifInterface(inputStream!!)
+    val oldFile = File(oldPath)
+    val oldExif = contentResolver.openInputStream(Uri.fromFile(oldFile))?.use { ExifInterface(it) }
+
+    var srcBytes = -1L
+    var srcPixels = -1L
+    if (oldPath.endsWith(".jpg", true) || oldPath.endsWith(".jpeg", true)) {
+        srcBytes = oldFile.length().takeIf { it > 0L } ?: -1L
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(oldPath, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            srcPixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+        }
+    }
 
     val newBitmap = Glide.with(applicationContext).asBitmap().load(oldPath).submit(size.x, size.y).get()
 
@@ -1127,17 +1137,22 @@ fun BaseSimpleActivity.resizeImage(oldPath: String, newPath: String, size: Point
     val newFileDirItem = FileDirItem(newPath, newPath.getFilenameFromPath())
     getFileOutputStream(newFileDirItem, true) { out ->
         if (out != null) {
-            out.use {
-                try {
-                    newBitmap.compress(newFile.absolutePath.getCompressionFormat(), 90, out)
-
+            var writeSuccess = false
+            try {
+                out.use { stream ->
+                    val format = newFile.absolutePath.getModernCompressionFormat()
+                    val quality = getOptimalPhotoCompressionQuality(format, srcBytes, srcPixels)
+                    newBitmap.compress(format, quality, stream)
+                    stream.flush()
+                    writeSuccess = true
+                }
+                if (writeSuccess && oldExif != null) {
                     val newExif = ExifInterface(newFile.absolutePath)
                     oldExif.copyNonDimensionAttributesTo(newExif)
-                } catch (ignored: Exception) {
                 }
-
-                callback(true)
+            } catch (ignored: Exception) {
             }
+            callback(writeSuccess)
         } else {
             callback(false)
         }
@@ -1161,7 +1176,8 @@ fun saveFile(path: String, bitmap: Bitmap, out: FileOutputStream, degrees: Int) 
     val matrix = Matrix()
     matrix.postRotate(degrees.toFloat())
     val bmp = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-    bmp.compress(path.getCompressionFormat(), 90, out)
+    val format = path.getModernCompressionFormat()
+    bmp.compress(format, getOptimalPhotoCompressionQuality(format), out)
 }
 
 fun Activity.getShortcutImage(tmb: String, drawable: Drawable, callback: () -> Unit) {

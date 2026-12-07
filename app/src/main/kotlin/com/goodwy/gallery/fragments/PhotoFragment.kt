@@ -58,6 +58,8 @@ import com.goodwy.gallery.adapters.PortraitPhotosAdapter
 import com.goodwy.gallery.databinding.PagerPhotoItemBinding
 import com.goodwy.gallery.extensions.config
 import com.goodwy.gallery.extensions.getBottomActionsHeight
+import com.goodwy.gallery.extensions.getCompressionFormatFromUri
+import com.goodwy.gallery.extensions.getOptimalPhotoCompressionQuality
 import com.goodwy.gallery.extensions.sendFakeClick
 import com.goodwy.gallery.helpers.*
 import com.goodwy.gallery.models.Medium
@@ -210,8 +212,9 @@ class PhotoFragment : ViewPagerFragment() {
 
                     val file = File(requireContext().externalCacheDir, mOriginalPath.toUri().lastPathSegment ?: "")
                     out = FileOutputStream(file)
+                    val format = requireContext().getCompressionFormatFromUri(mOriginalPath.toUri())
                     @SuppressLint("WrongThread")
-                    rotated.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                    rotated.compress(format, getOptimalPhotoCompressionQuality(format), out)
                     mMedium.path = file.absolutePath
                 } catch (_: Exception) {
                     requireActivity().toast(com.goodwy.commons.R.string.unknown_error_occurred)
