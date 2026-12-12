@@ -51,6 +51,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.google.android.material.appbar.AppBarLayout
 import com.goodwy.commons.extensions.*
+import com.goodwy.commons.helpers.ensureBackgroundThread
 import com.goodwy.gallery.BuildConfig
 import com.goodwy.gallery.R
 import com.goodwy.gallery.databinding.ActivityVideoPlayerBinding
