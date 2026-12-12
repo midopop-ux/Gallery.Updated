@@ -28,6 +28,7 @@ import android.view.WindowManager
 import android.widget.RelativeLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -50,12 +51,14 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.google.android.material.appbar.AppBarLayout
 import com.goodwy.commons.extensions.*
+import com.goodwy.gallery.BuildConfig
 import com.goodwy.gallery.R
 import com.goodwy.gallery.databinding.ActivityVideoPlayerBinding
 import com.goodwy.gallery.extensions.*
 import com.goodwy.gallery.fragments.PlaybackSpeedFragment
 import com.goodwy.gallery.helpers.*
 import com.goodwy.gallery.interfaces.PlaybackSpeedListener
+import java.io.File
 import java.text.DecimalFormat
 import kotlin.math.abs
 import kotlin.math.max
@@ -98,6 +101,15 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private var mOriginalBrightness: Float? = null
     private lateinit var mPlaybackSpeedPill: TextView
     private lateinit var videoGestureHelper: VideoGestureHelper
+
+    private val editVideoLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val newPath = result.data?.getStringExtra("new_path")
+            if (!newPath.isNullOrEmpty() && File(newPath).exists()) {
+                reloadEditedVideo(newPath)
+            }
+        }
+    }
 
     private val binding by viewBinding(ActivityVideoPlayerBinding::inflate)
 
@@ -195,7 +207,10 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 R.id.menu_edit -> {
                     val path = if (mUri?.scheme == "file") mUri?.path ?: "" else (getRealPathFromURI(mUri!!) ?: mUri?.path ?: "")
                     if (path.isNotEmpty()) {
-                        openEditor(path)
+                        val editIntent = Intent(this, VideoEditorActivity::class.java).apply {
+                            putExtra("video_path", path)
+                        }
+                        editVideoLauncher.launch(editIntent)
                     }
                 }
                 else -> return@setOnMenuItemClickListener false
@@ -849,6 +864,24 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 mExoPlayer?.playWhenReady = true
             }
         }, PLAY_WHEN_READY_DRAG_DELAY)
+    }
+
+    private fun reloadEditedVideo(newPath: String) {
+        val newUri = getFinalUriFromPath(newPath, BuildConfig.APPLICATION_ID) ?: return
+        pauseVideo()
+        releaseExoPlayer()
+        mWasVideoStarted = false
+        mCurrTime = 0L
+        mDuration = 0L
+        mUri = newUri
+        intent.data = newUri
+        binding.videoToolbar.title = newPath.getFilenameFromPath()
+        binding.bottomVideoTimeHolder.videoSeekbar.progress = 0
+        binding.bottomVideoTimeHolder.videoCurrTime.text = 0.getFormattedDuration()
+        initExoPlayer()
+        if (binding.videoSurface.isAvailable && binding.videoSurface.surfaceTexture != null) {
+            mExoPlayer?.setVideoSurface(Surface(binding.videoSurface.surfaceTexture))
+        }
     }
 
     private fun releaseExoPlayer() {

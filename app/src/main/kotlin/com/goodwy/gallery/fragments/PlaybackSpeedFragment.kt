@@ -48,6 +48,9 @@ class PlaybackSpeedFragment : BottomSheetDialogFragment() {
             playbackSpeedFast.applyColorFilter(requireContext().getProperTextColor())
             playbackSpeedSlow.setOnClickListener { reduceSpeed() }
             playbackSpeedFast.setOnClickListener { increaseSpeed() }
+            playbackSpeedX050.text = "0.50x"
+            playbackSpeedX100.text = "1.00x"
+            playbackSpeedX150.text = "1.50x"
             playbackSpeedX050.background.applyColorFilter(requireContext().getProperPrimaryColor())
             playbackSpeedX100.background.applyColorFilter(requireContext().getProperPrimaryColor())
             playbackSpeedX150.background.applyColorFilter(requireContext().getProperPrimaryColor())
@@ -136,7 +139,7 @@ class PlaybackSpeedFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun formatPlaybackSpeed(value: Float) = String.format("%.2f", value)
+    private fun formatPlaybackSpeed(value: Float) = String.format(java.util.Locale.US, "%.2f", value)
 
     fun setListener(playbackSpeedListener: PlaybackSpeedListener) {
         listener = playbackSpeedListener

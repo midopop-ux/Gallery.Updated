@@ -245,9 +245,9 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             }
         }
 
+        binding.bottomEditorPrimaryActions.bottomPrimarySave.setTextColor(getProperPrimaryColor)
         if (baseConfig.topAppBarColorIcon) {
             binding.bottomEditorPrimaryActions.bottomPrimaryCancel.setTextColor(getProperPrimaryColor)
-            binding.bottomEditorPrimaryActions.bottomPrimarySave.setTextColor(getProperPrimaryColor)
         }
         refreshMenuItems()
     }
@@ -1731,7 +1731,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         ) { newSize, _ ->
             resizeWidth = newSize.x
             resizeHeight = newSize.y
-            cropImage()
+            cropActiveImage()
         }
     }
 
@@ -1768,9 +1768,10 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
                     getAlertDialogBuilder()
                         .setTitle("${getString(R.string.preview)} (${newSize.x} × ${newSize.y})")
-                        .setView(imageView)
                         .setPositiveButton(com.goodwy.commons.R.string.ok, null)
-                        .show()
+                        .apply {
+                            setupDialogStuff(imageView, this)
+                        }
                 }
             } catch (_: OutOfMemoryError) {
                 runOnUiThread { toast(com.goodwy.commons.R.string.out_of_memory_error) }
@@ -2354,6 +2355,13 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         propName.text = name
         propValue.text = if (value > 0) "+$value" else "$value"
 
+        val accentColor = getProperPrimaryColor()
+        val contrastColor = accentColor.getContrastColor()
+        val selectedTint = ColorStateList.valueOf(accentColor)
+        val unselectedTint = ColorStateList.valueOf(Color.parseColor("#2A2A2A"))
+        propValue.setTextColor(accentColor)
+        slider.progressTintList = selectedTint
+
         if (currentAdjustTab == 6) { // Vignette is 0..100
             slider.max = 100
             slider.progress = value
@@ -2363,9 +2371,12 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         tabs.forEachIndexed { index, textView ->
+            val isSelected = currentAdjustTab == index
             textView.setBackgroundResource(
-                if (currentAdjustTab == index) R.drawable.bg_pill_button_selected else R.drawable.bg_pill_button
+                if (isSelected) R.drawable.bg_pill_button_selected else R.drawable.bg_pill_button
             )
+            textView.backgroundTintList = if (isSelected) selectedTint else unselectedTint
+            textView.setTextColor(if (isSelected) contrastColor else Color.WHITE)
         }
     }
 

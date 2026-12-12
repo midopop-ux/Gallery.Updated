@@ -18,6 +18,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.provider.MediaStore
@@ -67,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.min
@@ -978,11 +980,15 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         val newFile = File(newPath)
         val oldLastModified = oldFile.lastModified()
         var oldDateTaken = 0L
+        val oldExif = try {
+            ExifInterface(oldPath)
+        } catch (_: Exception) {
+            null
+        }
 
         try {
-            val oldExif = ExifInterface(oldPath)
-            val dateString = oldExif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-                ?: oldExif.getAttribute(ExifInterface.TAG_DATETIME)
+            val dateString = oldExif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: oldExif?.getAttribute(ExifInterface.TAG_DATETIME)
             if (dateString != null) {
                 val format = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ENGLISH)
                 oldDateTaken = format.parse(dateString)?.time ?: 0L
@@ -996,28 +1002,39 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         val targetLastModified = if (oldLastModified > 0L) tweakTimestampByOneSecond(oldLastModified) else 0L
         val targetDateTaken = if (oldDateTaken > 0L) tweakTimestampByOneSecond(oldDateTaken) else targetLastModified
 
-        toast(com.goodwy.commons.R.string.saving)
-        ensureBackgroundThread {
-            backupToRecycleBin(oldPath)
-            try {
-                newFile.inputStream().use { input ->
-                    FileOutputStream(oldFile).use { output ->
+        fun writeReplacementTo(output: OutputStream): Boolean {
+            val oldFormat = oldPath.getModernCompressionFormat()
+            val newFormat = newPath.getModernCompressionFormat()
+            return try {
+                if (oldFormat == newFormat) {
+                    newFile.inputStream().use { input ->
                         input.copyTo(output)
                     }
+                } else {
+                    val bmp = Glide.with(applicationContext)
+                        .asBitmap()
+                        .load(newPath)
+                        .submit(Target.SIZE_ORIGINAL, Target.SIZE_ORIGINAL)
+                        .get()
+                    bmp.compress(oldFormat, getOptimalPhotoCompressionQuality(oldFormat), output)
                 }
+                output.flush()
+                true
             } catch (_: Exception) {
-                val fileDirItem = FileDirItem(oldPath, oldPath.getFilenameFromPath())
-                getFileOutputStream(fileDirItem, true) { outStream ->
-                    if (outStream != null) {
-                        try {
-                            outStream.use { out ->
-                                newFile.inputStream().use { inp ->
-                                    inp.copyTo(out)
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }
+                false
+            }
+        }
+
+        fun finalizeAfterCopy(copySucceeded: Boolean) {
+            if (!copySucceeded) {
+                runOnUiThread {
+                    toast(com.goodwy.commons.R.string.unknown_error_occurred)
                 }
+                return
+            }
+
+            if (oldExif != null) {
+                writeExif(oldExif, Uri.fromFile(oldFile))
             }
 
             if (targetLastModified > 0L) {
@@ -1056,6 +1073,40 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                                 mPath = oldPath
                                 refreshViewPager()
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        toast(com.goodwy.commons.R.string.saving)
+        ensureBackgroundThread {
+            backupToRecycleBin(oldPath)
+            val directSuccess = try {
+                FileOutputStream(oldFile).use { output ->
+                    writeReplacementTo(output)
+                }
+            } catch (_: Exception) {
+                false
+            }
+
+            if (directSuccess) {
+                finalizeAfterCopy(true)
+            } else {
+                val fileDirItem = FileDirItem(oldPath, oldPath.getFilenameFromPath())
+                getFileOutputStream(fileDirItem, true) { outStream ->
+                    if (outStream == null) {
+                        finalizeAfterCopy(false)
+                    } else {
+                        ensureBackgroundThread {
+                            val safSuccess = try {
+                                outStream.use { out ->
+                                    writeReplacementTo(out)
+                                }
+                            } catch (_: Exception) {
+                                false
+                            }
+                            finalizeAfterCopy(safSuccess)
                         }
                     }
                 }
