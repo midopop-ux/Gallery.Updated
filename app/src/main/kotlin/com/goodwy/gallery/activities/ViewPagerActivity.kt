@@ -1016,7 +1016,8 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                         .load(newPath)
                         .submit(Target.SIZE_ORIGINAL, Target.SIZE_ORIGINAL)
                         .get()
-                    bmp.compress(oldFormat, getOptimalPhotoCompressionQuality(oldFormat), output)
+                    val compressedOk = bmp.compress(oldFormat, getOptimalPhotoCompressionQuality(oldFormat), output)
+                    if (!compressedOk) return false
                 }
                 output.flush()
                 true
@@ -1044,6 +1045,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             }
 
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 updateDateTimeForPaths(
                     paths = arrayListOf(oldPath),
                     updateDateTaken = targetDateTaken > 0L,
@@ -1060,6 +1062,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                         } catch (_: Exception) {}
 
                         runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
                             try {
                                 Glide.get(applicationContext).clearMemory()
                             } catch (_: Exception) {}
@@ -1067,6 +1070,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
                         applicationContext.rescanPaths(arrayListOf(newPath, oldPath)) {
                             runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
                                 Medium.markEdited(oldPath)
                                 toast(R.string.replaced_old_successfully)
                                 mPos = -1

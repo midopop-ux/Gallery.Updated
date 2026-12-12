@@ -20,8 +20,10 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
+import android.widget.LinearLayout
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
@@ -45,6 +47,7 @@ import com.goodwy.commons.dialogs.ConfirmationDialog
 import com.goodwy.commons.extensions.*
 import com.goodwy.commons.helpers.*
 import com.goodwy.commons.models.FileDirItem
+import com.goodwy.commons.views.MyTextView
 import com.goodwy.gallery.BuildConfig
 import com.goodwy.gallery.R
 import com.goodwy.gallery.adapters.FiltersAdapter
@@ -1758,19 +1761,30 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
+                    val pad = resources.getDimensionPixelSize(com.goodwy.commons.R.dimen.activity_margin)
                     val imageView = ImageView(this).apply {
                         adjustViewBounds = true
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         setImageBitmap(previewBitmap)
-                        val pad = resources.getDimensionPixelSize(com.goodwy.commons.R.dimen.activity_margin)
+                    }
+                    val sizeLabel = MyTextView(this).apply {
+                        text = "${newSize.x} × ${newSize.y}"
+                        setTextColor(getProperTextColor())
+                        gravity = Gravity.CENTER
+                        setPadding(0, pad / 2, 0, 0)
+                    }
+                    val previewContainer = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
                         setPadding(pad, pad, pad, pad)
+                        addView(imageView)
+                        addView(sizeLabel)
                     }
 
                     getAlertDialogBuilder()
-                        .setTitle("${getString(R.string.preview)} (${newSize.x} × ${newSize.y})")
                         .setPositiveButton(com.goodwy.commons.R.string.ok, null)
                         .apply {
-                            setupDialogStuff(imageView, this)
+                            setupDialogStuff(previewContainer, this, R.string.preview)
                         }
                 }
             } catch (_: OutOfMemoryError) {

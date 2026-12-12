@@ -94,6 +94,9 @@ class VideoEditorActivity : SimpleActivity() {
     private var isPlaying: Boolean = false
     private var isFullscreenPreview: Boolean = false
     private var savingDialog: AlertDialog? = null
+    private var previewSurface: android.view.Surface? = null
+    private var navBarBottomInset: Int = 0
+    private var baseOverlayBottomPad: Int = 0
 
     private val progressHandler = Handler(Looper.getMainLooper())
     private var isDraggingStart = false
@@ -107,6 +110,14 @@ class VideoEditorActivity : SimpleActivity() {
             padTopSystem = listOf(binding.editorTopBar),
             padBottomSystem = listOf(binding.bottomControlsCard)
         )
+        baseOverlayBottomPad = binding.previewOverlayControls.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.videoPreviewHolder) { _, insets ->
+            navBarBottomInset = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            if (isFullscreenPreview) {
+                binding.previewOverlayControls.updatePadding(bottom = baseOverlayBottomPad + navBarBottomInset)
+            }
+            insets
+        }
 
         videoPath = intent.getStringExtra("video_path") ?: intent.data?.path ?: ""
         if (videoPath.isEmpty() || !File(videoPath).exists()) {
@@ -220,17 +231,31 @@ class VideoEditorActivity : SimpleActivity() {
 
         binding.editorVideoSurface.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
-                player.setVideoSurface(android.view.Surface(surface))
+                previewSurface?.release()
+                val newSurface = android.view.Surface(surface)
+                previewSurface = newSurface
+                player.setVideoSurface(newSurface)
                 updateVideoSurfaceAspectRatio()
             }
 
             override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {}
             override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
                 player.setVideoSurface(null)
+                previewSurface?.release()
+                previewSurface = null
                 return true
             }
 
             override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
+        }
+
+        if (binding.editorVideoSurface.isAvailable) {
+            binding.editorVideoSurface.surfaceTexture?.let { texture ->
+                previewSurface?.release()
+                val newSurface = android.view.Surface(texture)
+                previewSurface = newSurface
+                player.setVideoSurface(newSurface)
+            }
         }
 
         val mediaItem = MediaItem.fromUri(Uri.fromFile(File(videoPath)))
@@ -253,9 +278,13 @@ class VideoEditorActivity : SimpleActivity() {
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if ((videoWidth <= 0 || videoHeight <= 0) && videoSize.width > 0 && videoSize.height > 0) {
-                    videoWidth = videoSize.width
-                    videoHeight = videoSize.height
+                @Suppress("DEPRECATION")
+                val rotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
+                val w = if (rotated) videoSize.height else videoSize.width
+                val h = if (rotated) videoSize.width else videoSize.height
+                if ((videoWidth <= 0 || videoHeight <= 0) && w > 0 && h > 0) {
+                    videoWidth = w
+                    videoHeight = h
                 }
                 updateVideoSurfaceAspectRatio()
             }
@@ -317,6 +346,9 @@ class VideoEditorActivity : SimpleActivity() {
         isFullscreenPreview = enabled
         binding.editorTopBar.visibility = if (enabled) View.GONE else View.VISIBLE
         binding.bottomControlsCard.visibility = if (enabled) View.GONE else View.VISIBLE
+        binding.previewOverlayControls.updatePadding(
+            bottom = baseOverlayBottomPad + if (enabled) navBarBottomInset else 0
+        )
         binding.videoPreviewHolder.post {
             updateVideoSurfaceAspectRatio()
         }
@@ -633,6 +665,10 @@ class VideoEditorActivity : SimpleActivity() {
             dialog.dismiss()
         }
 
+        dialog.setOnDismissListener {
+            selectTab(if (binding.speedOptionsGroup.visibility == View.VISIBLE) "speed" else "trim")
+        }
+
         dialog.show()
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.parseColor("#121212")))
@@ -909,5 +945,7 @@ class VideoEditorActivity : SimpleActivity() {
         progressHandler.removeCallbacksAndMessages(null)
         exoPlayer?.release()
         exoPlayer = null
+        previewSurface?.release()
+        previewSurface = null
     }
 }

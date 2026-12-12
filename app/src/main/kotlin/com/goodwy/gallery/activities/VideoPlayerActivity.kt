@@ -867,20 +867,26 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun reloadEditedVideo(newPath: String) {
-        val newUri = getFinalUriFromPath(newPath, BuildConfig.APPLICATION_ID) ?: return
-        pauseVideo()
-        releaseExoPlayer()
-        mWasVideoStarted = false
-        mCurrTime = 0L
-        mDuration = 0L
-        mUri = newUri
-        intent.data = newUri
-        binding.videoToolbar.title = newPath.getFilenameFromPath()
-        binding.bottomVideoTimeHolder.videoSeekbar.progress = 0
-        binding.bottomVideoTimeHolder.videoCurrTime.text = 0.getFormattedDuration()
-        initExoPlayer()
-        if (binding.videoSurface.isAvailable && binding.videoSurface.surfaceTexture != null) {
-            mExoPlayer?.setVideoSurface(Surface(binding.videoSurface.surfaceTexture))
+        ensureBackgroundThread {
+            val newUri = getFinalUriFromPath(newPath, BuildConfig.APPLICATION_ID) ?: return@ensureBackgroundThread
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                pauseVideo()
+                releaseExoPlayer()
+                mWasVideoStarted = false
+                mCurrTime = 0L
+                mDuration = 0L
+                mVideoSize = Point(0, 0)
+                mUri = newUri
+                intent.data = newUri
+                binding.videoToolbar.title = newPath.getFilenameFromPath()
+                binding.bottomVideoTimeHolder.videoSeekbar.progress = 0
+                binding.bottomVideoTimeHolder.videoCurrTime.text = 0.getFormattedDuration()
+                initExoPlayer()
+                if (binding.videoSurface.isAvailable && binding.videoSurface.surfaceTexture != null) {
+                    mExoPlayer?.setVideoSurface(Surface(binding.videoSurface.surfaceTexture))
+                }
+            }
         }
     }
 
