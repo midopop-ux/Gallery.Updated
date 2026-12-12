@@ -20,22 +20,14 @@ class ResizeDialog(
         val widthView = binding.resizeImageWidth
         val heightView = binding.resizeImageHeight
         val keepAspect = binding.keepAspectRatio
-        val stretchImage = binding.stretchImage
 
         widthView.setText(size.x.toString())
         heightView.setText(size.y.toString())
 
         val ratio = if (size.y > 0) size.x / size.y.toFloat() else 1f
 
-        stretchImage.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                keepAspect.isChecked = false
-            }
-        }
-
         keepAspect.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
-                stretchImage.isChecked = false
                 val width = getViewValue(widthView)
                 if (width > 0 && ratio > 0) {
                     heightView.setText((width / ratio).roundToInt().toString())
@@ -78,7 +70,7 @@ class ResizeDialog(
                         }
 
                         val newSize = Point(width, height)
-                        val isStretch = stretchImage.isChecked || !keepAspect.isChecked
+                        val isStretch = !keepAspect.isChecked
                         onPreview?.invoke(newSize, isStretch)
                     }
 
@@ -91,7 +83,7 @@ class ResizeDialog(
                         }
 
                         val newSize = Point(width, height)
-                        val isStretch = stretchImage.isChecked || !keepAspect.isChecked
+                        val isStretch = !keepAspect.isChecked
                         callback(newSize, isStretch)
                         alertDialog.dismiss()
                     }

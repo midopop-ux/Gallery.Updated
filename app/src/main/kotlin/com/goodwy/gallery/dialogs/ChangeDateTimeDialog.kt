@@ -2,10 +2,16 @@ package com.goodwy.gallery.dialogs
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.graphics.Color
 import androidx.appcompat.app.AlertDialog
 import com.goodwy.commons.activities.BaseSimpleActivity
+import com.goodwy.commons.extensions.applyColorFilter
 import com.goodwy.commons.extensions.beVisibleIf
 import com.goodwy.commons.extensions.getAlertDialogBuilder
+import com.goodwy.commons.extensions.getContrastColor
+import com.goodwy.commons.extensions.getProperBackgroundColor
+import com.goodwy.commons.extensions.getProperPrimaryColor
+import com.goodwy.commons.extensions.getProperTextColor
 import com.goodwy.commons.extensions.setupDialogStuff
 import com.goodwy.commons.extensions.toast
 import com.goodwy.commons.extensions.value
@@ -43,6 +49,12 @@ class ChangeDateTimeDialog(
     }
 
     init {
+        val textColor = activity.getProperTextColor()
+        val primaryColor = activity.getProperPrimaryColor()
+        binding.dateTakenPickerIcon.applyColorFilter(textColor)
+        binding.lastModifiedPickerIcon.applyColorFilter(textColor)
+        binding.setCurrentTimeButton.setTextColor(primaryColor)
+
         updateDateTakenText()
         updateLastModifiedText()
 
@@ -149,9 +161,18 @@ class ChangeDateTimeDialog(
         }
     }
 
+    private fun getPickerTheme(): Int {
+        return if (activity.getProperBackgroundColor().getContrastColor() == Color.WHITE) {
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        } else {
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        }
+    }
+
     private fun showDatePicker(calendar: Calendar, onDateSet: () -> Unit) {
         DatePickerDialog(
             activity,
+            getPickerTheme(),
             { _, year, month, dayOfMonth ->
                 calendar.set(Calendar.YEAR, year)
                 calendar.set(Calendar.MONTH, month)
@@ -168,6 +189,7 @@ class ChangeDateTimeDialog(
         val is24Hour = android.text.format.DateFormat.is24HourFormat(activity)
         TimePickerDialog(
             activity,
+            getPickerTheme(),
             { _, hourOfDay, minute ->
                 calendar.set(Calendar.HOUR_OF_DAY, hourOfDay)
                 calendar.set(Calendar.MINUTE, minute)

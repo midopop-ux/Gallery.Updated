@@ -21,7 +21,11 @@ import androidx.core.view.MenuItemCompat
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.goodwy.commons.extensions.adjustAlpha
+import com.goodwy.commons.extensions.applyColorFilter
 import com.goodwy.commons.extensions.getAlertDialogBuilder
+import com.goodwy.commons.extensions.getProperPrimaryColor
+import com.goodwy.commons.extensions.getProperTextColor
 import com.goodwy.commons.extensions.getSharedPrefs
 import com.goodwy.commons.extensions.setupDialogStuff
 import com.goodwy.commons.extensions.toast
@@ -310,11 +314,14 @@ object MenuCustomizer {
             currentItems.addAll(originalItems)
         }
 
+        val textColor = activity.getProperTextColor()
+        val primaryColor = activity.getProperPrimaryColor()
         val dialogView = LayoutInflater.from(activity).inflate(R.layout.dialog_customize_menu, null)
+        dialogView.findViewById<TextView>(R.id.dialogMenuSubtitle).setTextColor(textColor.adjustAlpha(0.75f))
         val recyclerView = dialogView.findViewById<RecyclerView>(R.id.dialogMenuList)
 
         recyclerView.layoutManager = LinearLayoutManager(activity)
-        val adapter = MenuCustomizerAdapter(activity, currentItems, hiddenSet)
+        val adapter = MenuCustomizerAdapter(activity, currentItems, hiddenSet, textColor, primaryColor)
         recyclerView.adapter = adapter
 
         val itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
@@ -367,7 +374,9 @@ object MenuCustomizer {
     private class MenuCustomizerAdapter(
         private val activity: Activity,
         private val items: List<CustomMenuItem>,
-        private val hiddenSet: MutableSet<String>
+        private val hiddenSet: MutableSet<String>,
+        private val textColor: Int,
+        private val primaryColor: Int
     ) : RecyclerView.Adapter<MenuCustomizerAdapter.ViewHolder>() {
 
         var touchHelper: ItemTouchHelper? = null
@@ -388,14 +397,20 @@ object MenuCustomizer {
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val item = items[position]
             holder.text.text = item.title
+            holder.text.setTextColor(textColor)
 
             val drawableCopy = item.icon?.constantState?.newDrawable()?.mutate() ?: item.icon
             if (drawableCopy != null) {
                 holder.icon.visibility = View.VISIBLE
                 holder.icon.setImageDrawable(drawableCopy)
+                holder.icon.applyColorFilter(primaryColor)
             } else {
-                holder.icon.visibility = View.GONE
+                holder.icon.visibility = View.INVISIBLE
+                holder.icon.setImageDrawable(null)
             }
+
+            holder.hideButton.applyColorFilter(textColor)
+            holder.dragHandle.applyColorFilter(textColor.adjustAlpha(0.6f))
 
             val itemKey = getItemKey(activity, item.id)
             val isHidden = hiddenSet.contains(itemKey)
