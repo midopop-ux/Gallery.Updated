@@ -1,11 +1,13 @@
 package com.goodwy.gallery.activities
 
 import android.annotation.SuppressLint
-import android.app.ProgressDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -14,18 +16,25 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Crop
@@ -40,12 +49,19 @@ import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.canhub.cropper.CropImageView
+import com.goodwy.commons.extensions.adjustAlpha
+import com.goodwy.commons.extensions.applyColorFilter
 import com.goodwy.commons.extensions.getAlertDialogBuilder
+import com.goodwy.commons.extensions.getContrastColor
 import com.goodwy.commons.extensions.getFilenameFromPath
 import com.goodwy.commons.extensions.getParentPath
+import com.goodwy.commons.extensions.getProperPrimaryColor
+import com.goodwy.commons.extensions.getProperTextColor
 import com.goodwy.commons.extensions.rescanPaths
+import com.goodwy.commons.extensions.setupDialogStuff
 import com.goodwy.commons.extensions.toast
 import com.goodwy.commons.helpers.ensureBackgroundThread
+import com.goodwy.commons.views.MyTextView
 import com.goodwy.gallery.R
 import com.goodwy.gallery.databinding.ActivityVideoEditorBinding
 import com.google.android.material.button.MaterialButton
@@ -76,6 +92,8 @@ class VideoEditorActivity : SimpleActivity() {
 
     private var isMuted: Boolean = false
     private var isPlaying: Boolean = false
+    private var isFullscreenPreview: Boolean = false
+    private var savingDialog: AlertDialog? = null
 
     private val progressHandler = Handler(Looper.getMainLooper())
     private var isDraggingStart = false
@@ -85,9 +103,10 @@ class VideoEditorActivity : SimpleActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityVideoEditorBinding.inflate(layoutInflater)
         setContentView(binding.root)
-
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
+        setupEdgeToEdge(
+            padTopSystem = listOf(binding.editorTopBar),
+            padBottomSystem = listOf(binding.bottomControlsCard)
+        )
 
         videoPath = intent.getStringExtra("video_path") ?: intent.data?.path ?: ""
         if (videoPath.isEmpty() || !File(videoPath).exists()) {
@@ -103,6 +122,7 @@ class VideoEditorActivity : SimpleActivity() {
         setupPrecisionButtons()
         setupBottomTabs()
         setupSaveButton()
+        applyEditorTheme()
         generateFilmstripThumbnails()
     }
 
@@ -184,6 +204,7 @@ class VideoEditorActivity : SimpleActivity() {
     }
 
     private fun setupTopBar() {
+        binding.btnBack.setImageResource(com.goodwy.commons.R.drawable.ic_chevron_left_vector)
         binding.btnBack.setOnClickListener {
             finish()
         }
@@ -193,9 +214,14 @@ class VideoEditorActivity : SimpleActivity() {
         val player = ExoPlayer.Builder(this).build()
         exoPlayer = player
 
+        binding.videoPreviewHolder.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateVideoSurfaceAspectRatio()
+        }
+
         binding.editorVideoSurface.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {
                 player.setVideoSurface(android.view.Surface(surface))
+                updateVideoSurfaceAspectRatio()
             }
 
             override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, width: Int, height: Int) {}
@@ -225,6 +251,14 @@ class VideoEditorActivity : SimpleActivity() {
                     player.pause()
                 }
             }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if ((videoWidth <= 0 || videoHeight <= 0) && videoSize.width > 0 && videoSize.height > 0) {
+                    videoWidth = videoSize.width
+                    videoHeight = videoSize.height
+                }
+                updateVideoSurfaceAspectRatio()
+            }
         })
 
         binding.btnPlayPause.setOnClickListener {
@@ -247,10 +281,7 @@ class VideoEditorActivity : SimpleActivity() {
         }
 
         binding.btnFullscreen.setOnClickListener {
-            val lp = binding.editorVideoSurface.layoutParams
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
-            binding.editorVideoSurface.layoutParams = lp
+            setFullscreenPreview(!isFullscreenPreview)
         }
 
         // Loop check inside playback range
@@ -265,11 +296,68 @@ class VideoEditorActivity : SimpleActivity() {
         })
     }
 
+    private fun updateVideoSurfaceAspectRatio() {
+        val holderW = binding.videoPreviewHolder.width
+        val holderH = binding.videoPreviewHolder.height
+        if (holderW <= 0 || holderH <= 0 || videoWidth <= 0 || videoHeight <= 0) return
+
+        val scale = min(holderW.toFloat() / videoWidth.toFloat(), holderH.toFloat() / videoHeight.toFloat())
+        val targetW = (videoWidth * scale).roundToInt().coerceAtLeast(1)
+        val targetH = (videoHeight * scale).roundToInt().coerceAtLeast(1)
+
+        val lp = binding.editorVideoSurface.layoutParams
+        if (lp.width != targetW || lp.height != targetH) {
+            lp.width = targetW
+            lp.height = targetH
+            binding.editorVideoSurface.layoutParams = lp
+        }
+    }
+
+    private fun setFullscreenPreview(enabled: Boolean) {
+        isFullscreenPreview = enabled
+        binding.editorTopBar.visibility = if (enabled) View.GONE else View.VISIBLE
+        binding.bottomControlsCard.visibility = if (enabled) View.GONE else View.VISIBLE
+        binding.videoPreviewHolder.post {
+            updateVideoSurfaceAspectRatio()
+        }
+    }
+
+    private fun applyEditorTheme() {
+        val accentColor = getProperPrimaryColor()
+        val contrastColor = accentColor.getContrastColor()
+        val accentList = ColorStateList.valueOf(accentColor)
+
+        binding.btnSaveEditedVideo.backgroundTintList = accentList
+        binding.btnSaveEditedVideo.setTextColor(contrastColor)
+        binding.btnSaveEditedVideo.iconTint = ColorStateList.valueOf(contrastColor)
+
+        binding.handleStart.backgroundTintList = accentList
+        binding.handleStart.applyColorFilter(contrastColor)
+        binding.handleEnd.backgroundTintList = accentList
+        binding.handleEnd.applyColorFilter(contrastColor)
+
+        val density = resources.displayMetrics.density
+        binding.trimHighlightRect.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f * density
+            setStroke((2f * density).roundToInt().coerceAtLeast(1), accentColor)
+            setColor(accentColor.adjustAlpha(0.15f))
+        }
+
+        listOf(binding.speed05x, binding.speed1x, binding.speed15x, binding.speed2x).forEach { rb ->
+            rb.buttonTintList = accentList
+        }
+        selectTab(if (binding.speedOptionsGroup.visibility == View.VISIBLE) "speed" else "trim")
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun setupTimeline() {
         updateTimeLabels()
 
         binding.timelineContainer.post {
+            updateHandlePositions()
+        }
+        binding.timelineContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateHandlePositions()
         }
 
@@ -282,9 +370,11 @@ class VideoEditorActivity : SimpleActivity() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (isDraggingStart && durationMs > 0) {
-                        val containerWidth = binding.timelineContainer.width - binding.handleStart.width - binding.handleEnd.width
-                        val rawX = event.rawX - binding.timelineContainer.left - (binding.handleStart.width / 2)
-                        val ratio = (rawX / containerWidth).coerceIn(0f, 1f)
+                        val loc = IntArray(2)
+                        binding.timelineContainer.getLocationOnScreen(loc)
+                        val trackWidth = (binding.timelineContainer.width - binding.handleStart.width - binding.handleEnd.width).coerceAtLeast(1)
+                        val rawX = event.rawX - loc[0] - (binding.handleStart.width / 2f)
+                        val ratio = (rawX / trackWidth).coerceIn(0f, 1f)
                         val newStartMs = (ratio * durationMs).toLong()
                         if (newStartMs < endCutMs - 500L) {
                             startCutMs = newStartMs
@@ -312,9 +402,11 @@ class VideoEditorActivity : SimpleActivity() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (isDraggingEnd && durationMs > 0) {
-                        val containerWidth = binding.timelineContainer.width - binding.handleStart.width - binding.handleEnd.width
-                        val rawX = event.rawX - binding.timelineContainer.left - binding.handleStart.width - (binding.handleEnd.width / 2)
-                        val ratio = (rawX / containerWidth).coerceIn(0f, 1f)
+                        val loc = IntArray(2)
+                        binding.timelineContainer.getLocationOnScreen(loc)
+                        val trackWidth = (binding.timelineContainer.width - binding.handleStart.width - binding.handleEnd.width).coerceAtLeast(1)
+                        val rawX = event.rawX - loc[0] - binding.handleStart.width - (binding.handleEnd.width / 2f)
+                        val ratio = (rawX / trackWidth).coerceIn(0f, 1f)
                         val newEndMs = (ratio * durationMs).toLong()
                         if (newEndMs > startCutMs + 500L) {
                             endCutMs = min(durationMs, newEndMs)
@@ -351,7 +443,7 @@ class VideoEditorActivity : SimpleActivity() {
         binding.handleEnd.translationX = endX.toFloat()
 
         val highlightParams = binding.trimHighlightRect.layoutParams as ViewGroup.MarginLayoutParams
-        highlightParams.marginStart = startX
+        highlightParams.leftMargin = startX
         highlightParams.width = max(0, endX + handleW - startX)
         binding.trimHighlightRect.layoutParams = highlightParams
     }
@@ -360,7 +452,7 @@ class VideoEditorActivity : SimpleActivity() {
         binding.tvStartTime.text = formatTimestamp(startCutMs)
         binding.tvEndTime.text = formatTimestamp(endCutMs)
         val total = max(0L, endCutMs - startCutMs)
-        binding.tvTotalDuration.text = "Total ${formatTimestamp(total)}"
+        binding.tvTotalDuration.text = getString(R.string.total_duration_format, formatTimestamp(total))
     }
 
     private fun setupPrecisionButtons() {
@@ -425,9 +517,20 @@ class VideoEditorActivity : SimpleActivity() {
     }
 
     private fun selectTab(tab: String) {
-        binding.tabTrim.setBackgroundResource(if (tab == "trim") R.drawable.bg_pill_button_selected else R.drawable.bg_pill_button)
-        binding.tabCrop.setBackgroundResource(if (tab == "crop") R.drawable.bg_pill_button_selected else R.drawable.bg_pill_button)
-        binding.tabSpeed.setBackgroundResource(if (tab == "speed") R.drawable.bg_pill_button_selected else R.drawable.bg_pill_button)
+        val accentColor = getProperPrimaryColor()
+        val contrastColor = accentColor.getContrastColor()
+        val selectedTint = ColorStateList.valueOf(accentColor)
+        val unselectedTint = ColorStateList.valueOf(Color.parseColor("#2A2A2A"))
+
+        fun applyTabStyle(view: android.widget.TextView, selected: Boolean) {
+            view.setBackgroundResource(if (selected) R.drawable.bg_pill_button_selected else R.drawable.bg_pill_button)
+            view.backgroundTintList = if (selected) selectedTint else unselectedTint
+            view.setTextColor(if (selected) contrastColor else Color.WHITE)
+        }
+
+        applyTabStyle(binding.tabTrim, tab == "trim")
+        applyTabStyle(binding.tabCrop, tab == "crop")
+        applyTabStyle(binding.tabSpeed, tab == "speed")
 
         binding.speedOptionsGroup.visibility = if (tab == "speed") View.VISIBLE else View.GONE
     }
@@ -451,17 +554,43 @@ class VideoEditorActivity : SimpleActivity() {
 
         val safeFrame = frameBitmap
         if (safeFrame == null) {
-            toast("Could not extract frame for cropping")
+            toast(R.string.could_not_extract_frame)
             return
         }
 
         val cropView = LayoutInflater.from(this).inflate(R.layout.dialog_interactive_crop, null)
         val cropImageView = cropView.findViewById<CropImageView>(R.id.videoInteractiveCropImageView)
+        val controlsHolder = cropView.findViewById<View>(R.id.cropControlsHolder)
         val btnCancel = cropView.findViewById<MaterialButton>(R.id.btnCancelInteractiveCrop)
         val btnApply = cropView.findViewById<MaterialButton>(R.id.btnApplyInteractiveCrop)
 
+        val accentColor = getProperPrimaryColor()
+        btnApply.backgroundTintList = ColorStateList.valueOf(accentColor)
+        btnApply.setTextColor(accentColor.getContrastColor())
+
+        val baseBottomPad = controlsHolder.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(controlsHolder) { view, insets ->
+            val navInsets = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.updatePadding(bottom = baseBottomPad + navInsets.bottom)
+            insets
+        }
+
         cropImageView.setImageBitmap(safeFrame)
         cropImageView.setFixedAspectRatio(false)
+
+        val prevCrop = selectedCropRect
+        if (prevCrop != null && videoWidth > 0 && videoHeight > 0) {
+            cropImageView.post {
+                val sx = safeFrame.width.toFloat() / videoWidth.toFloat()
+                val sy = safeFrame.height.toFloat() / videoHeight.toFloat()
+                cropImageView.cropRect = Rect(
+                    (prevCrop.left * sx).roundToInt().coerceIn(0, max(0, safeFrame.width - 1)),
+                    (prevCrop.top * sy).roundToInt().coerceIn(0, max(0, safeFrame.height - 1)),
+                    (prevCrop.right * sx).roundToInt().coerceIn(1, safeFrame.width),
+                    (prevCrop.bottom * sy).roundToInt().coerceIn(1, safeFrame.height)
+                )
+            }
+        }
 
         val dialog = getAlertDialogBuilder()
             .setView(cropView)
@@ -499,16 +628,19 @@ class VideoEditorActivity : SimpleActivity() {
                 } else {
                     finalRect
                 }
-                toast("Crop applied: ${finalRect.width()}x${finalRect.height()}")
+                toast(getString(R.string.crop_applied_format, finalRect.width(), finalRect.height()))
             }
             dialog.dismiss()
         }
 
         dialog.show()
-        dialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.parseColor("#121212")))
+            setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
     }
 
     private fun generateFilmstripThumbnails() {
@@ -547,10 +679,48 @@ class VideoEditorActivity : SimpleActivity() {
         }
     }
 
+    private fun showSavingDialog() {
+        dismissSavingDialog()
+        val accentColor = getProperPrimaryColor()
+        val textColor = getProperTextColor()
+        val pad = resources.getDimensionPixelSize(com.goodwy.commons.R.dimen.activity_margin)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, pad, pad, pad)
+            addView(ProgressBar(this@VideoEditorActivity).apply {
+                isIndeterminate = true
+                indeterminateTintList = ColorStateList.valueOf(accentColor)
+            })
+            addView(MyTextView(this@VideoEditorActivity).apply {
+                text = getString(com.goodwy.commons.R.string.saving)
+                setTextColor(textColor)
+                textSize = 15f
+                setPadding(pad, 0, 0, 0)
+            })
+        }
+        getAlertDialogBuilder()
+            .setCancelable(false)
+            .apply {
+                setupDialogStuff(container, this) { alertDialog ->
+                    alertDialog.setCancelable(false)
+                    alertDialog.setCanceledOnTouchOutside(false)
+                    savingDialog = alertDialog
+                }
+            }
+    }
+
+    private fun dismissSavingDialog() {
+        try {
+            savingDialog?.dismiss()
+        } catch (_: Exception) {}
+        savingDialog = null
+    }
+
     private fun setupSaveButton() {
         binding.btnSaveEditedVideo.setOnClickListener {
             if (startCutMs >= endCutMs) {
-                toast("Start time must be less than end time")
+                toast(R.string.invalid_trim_range)
                 return@setOnClickListener
             }
 
@@ -560,11 +730,7 @@ class VideoEditorActivity : SimpleActivity() {
             val baseName = videoPath.getFilenameFromPath().substringBeforeLast('.')
             val outputPath = File(parent, "${baseName}_edited.mp4").absolutePath
 
-            val progressDialog = ProgressDialog(this).apply {
-                setMessage(getString(com.goodwy.commons.R.string.saving))
-                setCancelable(false)
-                show()
-            }
+            showSavingDialog()
 
             transformVideo(
                 inputPath = videoPath,
@@ -576,7 +742,7 @@ class VideoEditorActivity : SimpleActivity() {
                 removeAudio = isMuted
             ) { success ->
                 runOnUiThread {
-                    try { progressDialog.dismiss() } catch (_: Exception) {}
+                    dismissSavingDialog()
                     if (success) {
                         rescanPaths(arrayListOf(outputPath)) {
                             toast(R.string.video_saved_successfully)
@@ -724,8 +890,22 @@ class VideoEditorActivity : SimpleActivity() {
         return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
     }
 
+    override fun onPause() {
+        super.onPause()
+        exoPlayer?.pause()
+    }
+
+    override fun onBackPressed() {
+        if (isFullscreenPreview) {
+            setFullscreenPreview(false)
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        dismissSavingDialog()
         progressHandler.removeCallbacksAndMessages(null)
         exoPlayer?.release()
         exoPlayer = null
