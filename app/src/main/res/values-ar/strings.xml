@@ -42,7 +42,7 @@
     <string name="portraits">صور البورتريه</string>
     <string name="no_media_with_filters">لم يتم العثور على ملفات وسائط مع الفلاتر المحددة.</string>
     <string name="change_filters_underlined"><u>تغيير الفلاتر</u></string>
-    <string name="hide_folder_description">تقوم هذه الوظيفة بإخفاء المجلد عن طريق إضافة ملف \'. nomedia \' إليه، وستقوم بإخفاء كل المجلدات الفرعية أيضًا. يمكنك رؤيتهم عن طريق تبديل خيار \'إظهار العناصر المخفية \' في الإعدادات. هل تريد المتابعة؟</string>
+    <string name="hide_folder_description">تقوم هذه الوظيفة بإخفاء المجلد عن طريق إضافة ملف \'.nomedia\' إليه، وستقوم بإخفاء كل المجلدات الفرعية أيضًا. يمكنك رؤيتها عن طريق تبديل خيار \'إظهار العناصر المخفية\' في الإعدادات. هل تريد المتابعة؟</string>
     <string name="exclude_folder_parent">استبعاد المجلد الأصل بدلاً من ذلك (المحدد)؟</string>
     <string name="hidden_folders">المجلدات المخفية</string>
     <string name="manage_hidden_folders">إدارة المجلدات المخفية</string>
@@ -179,8 +179,10 @@
     <string name="open_videos_on_separate_screen">تشغيل مقاطع الفيديو على شاشة منفصلة باستخدام إيماءات أفقية</string>
     <string name="show_notch">عرض النوتش إذا كان متوفر</string>
     <string name="allow_rotating_gestures">السماح بتدوير الصور باستخدام الإيماءات</string>
+    <string name="thumbnail_cache_size">حجم ذاكرة الصور المصغرة</string>
+    <string name="thumbnail_cache_size_restart">أعد تشغيل التطبيق لتطبيق حجم الذاكرة الجديد</string>
     <string name="file_loading_priority">أولوية تحميل الملفات</string>
-    <string name="speed">بسرعة</string>
+    <string name="speed">السرعة</string>
     <string name="compromise">اختيار وسط</string>
     <string name="avoid_showing_invalid_files">تجنب إظهار الملفات غير الصالحة</string>
     <string name="show_image_file_types">إظهار أنواع ملفات الصور</string>
@@ -232,7 +234,7 @@
     <string name="faq_10_text">نعم، يمكنك اقتصاص الصور في المحرر، عن طريق سحب زوايا الصورة. يمكنك الوصول إلى المحرر إما بالضغط مطولاً على الصورة المصغرة واختيار تعديل، أو اختيار تعديل من عرض ملء الشاشة.</string>
     <string name="faq_11_title">هل يمكنني بطريقة ما تجميع الصور المصغرة لملف الوسائط؟</string>
     <string name="faq_11_text">بالتأكيد، فقط استخدم عنصر القائمة \"تجميع حسب\" أثناء عرض الصور المصغرة. يمكنك تجميع الملفات حسب معايير متعددة، بما في ذلك تاريخ الالتقاط. إذا كنت تستخدم وظيفة \"إظهار كل محتويات المجلدات\" فيمكنك تجميعها حسب المجلدات أيضًا.</string>
-    <string name="faq_12_title">يبدو ان الفرز حسب تاريخ الالتقاط لا يعمل بشكل صحيح، كيف يمكنني إصلاحه؟</string>
+    <string name="faq_12_title">يبدو أن الفرز حسب تاريخ الالتقاط لا يعمل بشكل صحيح، كيف يمكنني إصلاحه؟</string>
     <string name="faq_12_text">غالباً ما يكون ذلك بسبب الملفات التي يتم نسخها من مكان ما. يمكنك اصلاحه عن طريق تحديد الصور المصغرة للملف وأختر \"إصلاح تاريخ إلتقاط القيمة\".</string>
     <string name="faq_13_title">أرى بعض التباين اللونى على الصور. كيف يمكنني تحسين الجودة؟</string>
     <string name="faq_13_text">الحل الحالي لعرض الصور يعمل بشكل جيد في الأغلبية العظمى للحالات، ولكن إذا كنت تريد تحسين جودة الصور، يمكنك تمكين خيار \"عرض الصور بأعلى جودة ممكنة\" من إعدادات التطبيق، من قسم \"الصور العميقة القابلة للتكبير\".</string>
@@ -252,7 +254,7 @@
     <string name="media_exceeds_device_capabilities">الوسائط تتجاوز قدرات الجهاز.</string>
     <string name="unsupported_format">صيغة غير مدعومة.</string>
     <string name="video_no_sound">هذا الفيديو بدون صوت</string>
-    <string name="faq_1_title">كيف يمكنني جعل Fossify Gallery المعرض الافتراضي للجهاز؟</string>
+    <string name="faq_1_title">كيف يمكنني جعل المعرض التطبيق الافتراضي للجهاز؟</string>
     <string name="open_in_app_player">فتح المشغل في التطبيق</string>
     <string name="open_system_default_player">افتح تطبيق المشغل الافتراضي</string>
     <string name="failed_to_load_media">تعذر تحميل الوسائط.</string>
@@ -264,17 +266,17 @@
         <item quantity="many">أمتأكد من أنك تريد استعادة %d ملفًا؟</item>
         <item quantity="other">أمتأكد من أنك تريد استعادة %d ملف؟</item>
     </plurals>
-    <string name="full_storage_permission_required">يحتاج معرض Fossify إلى وصول كامل لعرض جميع الصور ومقاطع الفيديو الخاصة بك. انتقل إلى الإعدادات &gt; الأذونات &gt; الصور ومقاطع الفيديو &gt; السماح للكل.</string>
-    <string name="exclude_folder_description">سيؤدي هذا إلى استبعاد المجلد المحدد مع مجلداته الفرعية من Fossify Gallery فقط. يمكنك إدارة المجلدات المستبعدة من الإعدادات.</string>
-    <string name="excluded_activity_placeholder">استثناء المجلدات سيؤدي إلى إخفائها مع مجلداتها الفرعية في Fossify Gallery فقط، وستظل مرئية في التطبيقات الأخرى.\n\nإذا كنت ترغب في إخفائها من التطبيقات الأخرى أيضًا، فاستخدم وظيفة \"الإخفاء\".</string>
+    <string name="full_storage_permission_required">يحتاج تطبيق المعرض إلى وصول كامل لعرض جميع الصور ومقاطع الفيديو الخاصة بك. انتقل إلى الإعدادات &gt; الأذونات &gt; الصور ومقاطع الفيديو &gt; السماح للكل.</string>
+    <string name="exclude_folder_description">سيؤدي هذا إلى استبعاد المجلد المحدد مع مجلداته الفرعية من المعرض فقط. يمكنك إدارة المجلدات المستبعدة من الإعدادات.</string>
+    <string name="excluded_activity_placeholder">استثناء المجلدات سيؤدي إلى إخفائها مع مجلداتها الفرعية في المعرض فقط، وستظل مرئية في التطبيقات الأخرى.\n\nإذا كنت ترغب في إخفائها من التطبيقات الأخرى أيضًا، فاستخدم وظيفة \"الإخفاء\".</string>
     <string name="overwrite_original">استبدل الأصلي</string>
     <string name="wallpaper">الخلفية</string>
     <string name="render_ultra_hdr_photos">اعرض صور Ultra HDR بتقنية HDR</string>
     <string name="keep_screen_on_fullscreen_photos">أبقِ الشاشة قيد التشغيل أثناء عرض الصور بملء الشاشة</string>
     <string name="playback_speed">سرعة التشغيل</string>
     <string name="on_video_tap">مسجل على فيديو</string>
-    <string name="faq_1_text">عليك أولاً العثور على معرض الصور الافتراضي الحالي في قسم التطبيقات ضمن إعدادات جهازك، وابحث عن زر يحمل عبارة مثل \"الفتح بشكل افتراضي\"، ثم اضغط عليه واختر \"مسح الإعدادات الافتراضية\". في المرة القادمة التي تحاول فيها فتح صورة أو مقطع فيديو، ستظهر لك قائمة لاختيار التطبيقات، حيث يمكنك اختيار Fossify Gallery وتعيينه كتطبيق افتراضي.</string>
-    <string name="faq_5_text">خيار \"الاستثناء\" يمنع عرض المجلد في معرض Fossify فقط، بينما يعمل خيار \"الإخفاء\" على مستوى النظام بالكامل ويخفي المجلد عن المعارض الأخرى أيضاً. يتم ذلك عن طريق إنشاء ملف فارغ باسم \".nomedia\" داخل المجلد المحدد، والذي يمكنك حذفه لاحقاً باستخدام أي مدير ملفات. يرجى ملاحظة أن بعض الأجهزة لا تسمح بإخفاء مجلدات معينة مثل الكاميرا، ولقطات الشاشة، والتنزيلات.</string>
+    <string name="faq_1_text">عليك أولاً العثور على معرض الصور الافتراضي الحالي في قسم التطبيقات ضمن إعدادات جهازك، وابحث عن زر يحمل عبارة مثل \"الفتح بشكل افتراضي\"، ثم اضغط عليه واختر \"مسح الإعدادات الافتراضية\". في المرة القادمة التي تحاول فيها فتح صورة أو مقطع فيديو، ستظهر لك قائمة لاختيار التطبيقات، حيث يمكنك اختيار المعرض وتعيينه كتطبيق افتراضي.</string>
+    <string name="faq_5_text">خيار \"الاستثناء\" يمنع عرض المجلد في المعرض فقط، بينما يعمل خيار \"الإخفاء\" على مستوى النظام بالكامل ويخفي المجلد عن التطبيقات الأخرى أيضاً. يتم ذلك عن طريق إنشاء ملف فارغ باسم \".nomedia\" داخل المجلد المحدد، والذي يمكنك حذفه لاحقاً باستخدام أي مدير ملفات. يرجى ملاحظة أن بعض الأجهزة لا تسمح بإخفاء مجلدات معينة مثل الكاميرا، ولقطات الشاشة، والتنزيلات.</string>
 
     <string name="change_date_time">تعديل التاريخ والوقت</string>
     <string name="change_date_taken">تغيير تاريخ الالتقاط (EXIF)</string>
@@ -324,4 +326,23 @@
     <string name="compare">مقارنة</string>
     <string name="subtract">حذف شريط</string>
     <string name="apply">تطبيق</string>
+    <string name="reset">إعادة تعيين</string>
+    <string name="cancel">إلغاء</string>
+    <string name="save">حفظ</string>
+    <string name="filter">فلتر</string>
+    <string name="edit_video">تعديل الفيديو</string>
+    <string name="trim">تشذيب</string>
+    <string name="total_duration_format">المدة %s</string>
+    <string name="could_not_extract_frame">تعذر استخراج إطار للاقتصاص</string>
+    <string name="crop_applied_format">تم تطبيق الاقتصاص: %1$d×%2$d</string>
+    <string name="invalid_trim_range">يجب أن يكون وقت البداية قبل وقت النهاية</string>
+    <string name="stickers">ملصقات</string>
+    <string name="crash_detected_title">حدث خطأ غير متوقع في التطبيق</string>
+    <string name="copy_report">نسخ التقرير</string>
+    <string name="share_report">مشاركة</string>
+    <string name="restart_app">إعادة التشغيل</string>
+    <string name="close">إغلاق</string>
+    <string name="crash_details_label">تفاصيل الخطأ والسجل:</string>
+    <string name="crash_report_copied">تم نسخ تقرير الخطأ إلى الحافظة</string>
+    <string name="no_crash_report">لا يوجد تقرير خطأ متاح</string>
 </resources>

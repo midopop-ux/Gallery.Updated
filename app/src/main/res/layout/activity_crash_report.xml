@@ -16,18 +16,18 @@
         android:orientation="horizontal"
         android:paddingBottom="12dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="⚠️"
-            android:textSize="26sp" />
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_vector_warning_colored" />
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:text="تم تسجيل كراش في التطبيق\nCrash Detected"
+            android:text="@string/crash_detected_title"
             android:textColor="#FF5252"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -68,25 +68,25 @@
         android:gravity="center"
         android:orientation="horizontal">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_copy_report"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:backgroundTint="#2E7D32"
-            android:text="نسخ التقرير (Copy)"
+            android:text="@string/copy_report"
             android:textColor="#FFFFFF"
             android:textSize="13sp" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_share_report"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:backgroundTint="#1976D2"
-            android:text="مشاركة (Share)"
+            android:text="@string/share_report"
             android:textColor="#FFFFFF"
             android:textSize="13sp" />
     </LinearLayout>
@@ -98,25 +98,25 @@
         android:layout_marginTop="6dp"
         android:orientation="horizontal">
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_restart_app"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:backgroundTint="#424242"
-            android:text="إعادة التشغيل (Restart)"
+            android:text="@string/restart_app"
             android:textColor="#FFFFFF"
             android:textSize="12sp" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_close"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:backgroundTint="#424242"
-            android:text="إغلاق (Close)"
+            android:text="@string/close"
             android:textColor="#FFFFFF"
             android:textSize="12sp" />
     </LinearLayout>
@@ -126,7 +126,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
         android:layout_marginBottom="4dp"
-        android:text="تفاصيل السجل وتحركات التطبيق (Details &amp; Logs):"
+        android:text="@string/crash_details_label"
         android:textColor="#AAAAAA"
         android:textSize="12sp" />
 

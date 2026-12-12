@@ -25,9 +25,10 @@ class CrashReportActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_crash_report)
 
-        val report = intent.getStringExtra(EXTRA_CRASH_REPORT) ?: "No crash report available"
-        val errorMessage = intent.getStringExtra(EXTRA_ERROR_MESSAGE) ?: "Unknown Error"
-        val errorLocation = intent.getStringExtra(EXTRA_ERROR_LOCATION) ?: "Unknown Location"
+        val report = intent.getStringExtra(EXTRA_CRASH_REPORT) ?: getString(R.string.no_crash_report)
+        val errorMessage = intent.getStringExtra(EXTRA_ERROR_MESSAGE)
+            ?: getString(com.goodwy.commons.R.string.unknown_error_occurred)
+        val errorLocation = intent.getStringExtra(EXTRA_ERROR_LOCATION) ?: getString(R.string.unknown_location)
 
         findViewById<TextView>(R.id.crash_error_title).text = errorMessage
         findViewById<TextView>(R.id.crash_error_location).text = errorLocation
@@ -35,18 +36,18 @@ class CrashReportActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btn_copy_report).setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("Gallery Crash Log", report)
+            val clip = ClipData.newPlainText(getString(R.string.crash_detected_title), report)
             clipboard.setPrimaryClip(clip)
-            Toast.makeText(this, "تم نسخ تقرير الخطأ بالكامل! يمكنك لصقه الآن.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.crash_report_copied), Toast.LENGTH_LONG).show()
         }
 
         findViewById<Button>(R.id.btn_share_report).setOnClickListener {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Gallery Crash Report")
+                putExtra(Intent.EXTRA_SUBJECT, getString(R.string.crash_detected_title))
                 putExtra(Intent.EXTRA_TEXT, report)
             }
-            startActivity(Intent.createChooser(shareIntent, "Share Crash Report"))
+            startActivity(Intent.createChooser(shareIntent, getString(R.string.share_report)))
         }
 
         findViewById<Button>(R.id.btn_restart_app).setOnClickListener {
