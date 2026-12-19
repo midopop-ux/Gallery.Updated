@@ -207,21 +207,24 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun handleVideoPlayerMenuItemClick(menuItem: MenuItem): Boolean {
+        val uri = mUri
         when (menuItem.itemId) {
             R.id.menu_playback_speed -> showPlaybackSpeedPicker()
             R.id.menu_force_portrait -> toggleOrientation(SCREEN_ORIENTATION_PORTRAIT)
             R.id.menu_force_landscape -> toggleOrientation(SCREEN_ORIENTATION_LANDSCAPE)
             R.id.menu_force_landscape_reverse -> toggleOrientation(SCREEN_ORIENTATION_REVERSE_LANDSCAPE)
             R.id.menu_default_orientation -> toggleOrientation(SCREEN_ORIENTATION_UNSPECIFIED)
-            R.id.menu_open_with -> openPath(mUri!!.toString(), true)
-            R.id.menu_share -> shareMediumPath(mUri!!.toString())
+            R.id.menu_open_with -> if (uri != null) openPath(uri.toString(), true)
+            R.id.menu_share -> if (uri != null) shareMediumPath(uri.toString())
             R.id.menu_edit -> {
-                val path = if (mUri?.scheme == "file") mUri?.path ?: "" else (getRealPathFromURI(mUri!!) ?: mUri?.path ?: "")
-                if (path.isNotEmpty()) {
-                    val editIntent = Intent(this, VideoEditorActivity::class.java).apply {
-                        putExtra("video_path", path)
+                if (uri != null) {
+                    val path = if (uri.scheme == "file") uri.path ?: "" else (getRealPathFromURI(uri) ?: uri.path ?: "")
+                    if (path.isNotEmpty()) {
+                        val editIntent = Intent(this, VideoEditorActivity::class.java).apply {
+                            putExtra("video_path", path)
+                        }
+                        editVideoLauncher.launch(editIntent)
                     }
-                    editVideoLauncher.launch(editIntent)
                 }
             }
             else -> return false

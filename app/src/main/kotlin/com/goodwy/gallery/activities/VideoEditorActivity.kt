@@ -1088,7 +1088,7 @@ class VideoEditorActivity : SimpleActivity() {
                 } catch (_: Exception) {
                     null
                 }
-                caps != null && (width <= 0 || height <= 0 || caps.isSizeSupported(width, height))
+                caps != null && (width <= 0 || height <= 0 || caps.isSizeSupported(width, height) || caps.isSizeSupported(height, width))
             }
         } catch (_: Exception) {
             true
