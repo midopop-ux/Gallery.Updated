@@ -56,22 +56,26 @@ class ResizeDialog(
         activity.getAlertDialogBuilder()
             .setPositiveButton(com.goodwy.commons.R.string.ok, null)
             .setNegativeButton(com.goodwy.commons.R.string.cancel, null)
-            .setNeutralButton(R.string.preview, null)
             .apply {
+                if (onPreview != null) {
+                    setNeutralButton(R.string.preview, null)
+                }
                 activity.setupDialogStuff(binding.root, this, R.string.resize_and_save) { alertDialog ->
                     alertDialog.showKeyboard(binding.resizeImageWidth)
 
-                    alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                        val width = getViewValue(widthView)
-                        val height = getViewValue(heightView)
-                        if (width <= 0 || height <= 0) {
-                            activity.toast(R.string.invalid_values)
-                            return@setOnClickListener
-                        }
+                    if (onPreview != null) {
+                        alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                            val width = getViewValue(widthView)
+                            val height = getViewValue(heightView)
+                            if (width <= 0 || height <= 0) {
+                                activity.toast(R.string.invalid_values)
+                                return@setOnClickListener
+                            }
 
-                        val newSize = Point(width, height)
-                        val isStretch = !keepAspect.isChecked
-                        onPreview?.invoke(newSize, isStretch)
+                            val newSize = Point(width, height)
+                            val isStretch = !keepAspect.isChecked
+                            onPreview.invoke(newSize, isStretch)
+                        }
                     }
 
                     alertDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

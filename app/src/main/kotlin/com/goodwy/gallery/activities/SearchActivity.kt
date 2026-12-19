@@ -45,6 +45,8 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
 
     private var mCurrAsyncTask: GetMediaAsynctask? = null
     private var mAllMedia = ArrayList<ThumbnailItem>()
+    private val pendingDeletedPaths: MutableSet<String> =
+        java.util.Collections.synchronizedSet(HashSet<String>())
     private var isSpeechToTextAvailable = false
     private var wasKeyboardVisible = false
 
@@ -83,10 +85,8 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
         super.onActivityResult(requestCode, resultCode, resultData)
         if (requestCode == REQUEST_CODE_SPEECH_INPUT && resultCode == RESULT_OK) {
             if (resultData != null) {
-                val res: ArrayList<String> =
-                    resultData.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) as ArrayList<String>
-
-                val speechToText =  Objects.requireNonNull(res)[0]
+                val res = resultData.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                val speechToText = res?.firstOrNull().orEmpty()
                 if (speechToText.isNotEmpty()) {
                     binding.searchMenu.setText(speechToText)
                 }
@@ -177,7 +177,7 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
     private fun setupAdapter() {
         val currAdapter = binding.searchGrid.adapter
         if (currAdapter == null) {
-            MediaAdapter(this, mAllMedia, this, false, false, "", binding.searchGrid) {
+            MediaAdapter(this, mAllMedia.clone() as ArrayList<ThumbnailItem>, this, false, false, "", binding.searchGrid) {
                 if (it is Medium) {
                     itemClicked(it.path)
                 }
@@ -282,10 +282,25 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
         binding.searchFastscroller.setScrollVertically(!scrollHorizontally)
     }
 
+    private fun prunePendingDeleted(items: ArrayList<ThumbnailItem>, isFreshResult: Boolean): ArrayList<ThumbnailItem> {
+        return synchronized(pendingDeletedPaths) {
+            if (pendingDeletedPaths.isEmpty()) return@synchronized items
+            if (isFreshResult) {
+                val presentPaths = items.filterIsInstance<Medium>().mapTo(HashSet()) { it.path }
+                pendingDeletedPaths.retainAll(presentPaths)
+            }
+            if (pendingDeletedPaths.isNotEmpty()) {
+                MediaAdapter.pruneDeletedMedia(items, HashSet(pendingDeletedPaths)).first
+            } else {
+                items
+            }
+        }
+    }
+
     private fun getAllMedia() {
         getCachedMedia("") {
             if (it.isNotEmpty()) {
-                mAllMedia = it.clone() as ArrayList<ThumbnailItem>
+                mAllMedia = prunePendingDeleted(it.clone() as ArrayList<ThumbnailItem>, isFreshResult = false)
             }
             runOnUiThread {
                 setupAdapter()
@@ -296,14 +311,14 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
 
     private fun startAsyncTask(updateItems: Boolean) {
         mCurrAsyncTask?.stopFetching()
-        mCurrAsyncTask = GetMediaAsynctask(applicationContext, "", showAll = true) {
-            mAllMedia = it.clone() as ArrayList<ThumbnailItem>
+        val task = GetMediaAsynctask(applicationContext, "", showAll = true) {
+            mAllMedia = prunePendingDeleted(it.clone() as ArrayList<ThumbnailItem>, isFreshResult = true)
             if (updateItems) {
                 textChanged(mLastSearchedText, ++mSearchGeneration)
             }
         }
-
-        mCurrAsyncTask!!.execute()
+        mCurrAsyncTask = task
+        task.execute()
     }
 
     override fun refreshItems() {
@@ -317,14 +332,19 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
             return
         }
 
+        val deletingPaths = filtered.map { it.path }
+        pendingDeletedPaths.addAll(deletingPaths)
+        mAllMedia = MediaAdapter.pruneDeletedMedia(mAllMedia, deletingPaths.toHashSet()).first
+
         if (config.useRecycleBin && !skipRecycleBin && !filtered.first().path.startsWith(galleryRecycleBinPath)) {
             val movingItems = resources.getQuantityString(com.goodwy.commons.R.plurals.moving_items_into_bin, filtered.size, filtered.size)
             toast(movingItems)
 
-            movePathsInRecycleBin(filtered.map { it.path } as ArrayList<String>) {
+            movePathsInRecycleBin(deletingPaths as ArrayList<String>) {
                 if (it) {
                     deleteFilteredFiles(filtered)
                 } else {
+                    pendingDeletedPaths.removeAll(deletingPaths.toSet())
                     toast(com.goodwy.commons.R.string.unknown_error_occurred)
                     runOnUiThread { refreshItems() }
                 }
@@ -337,21 +357,39 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun deleteFilteredFiles(filtered: ArrayList<FileDirItem>) {
+        val deletedPaths = filtered.mapTo(HashSet()) { it.path }
         deleteFiles(filtered) {
             if (!it) {
+                pendingDeletedPaths.removeAll(deletedPaths)
                 toast(com.goodwy.commons.R.string.unknown_error_occurred)
                 runOnUiThread { refreshItems() }
                 return@deleteFiles
             }
 
-            val deletedPaths = filtered.mapTo(HashSet()) { it.path }
             mAllMedia = MediaAdapter.pruneDeletedMedia(mAllMedia, deletedPaths).first
+            runOnUiThread {
+                if (mLastSearchedText.isEmpty()) {
+                    getMediaAdapter()?.updateMedia(mAllMedia)
+                } else {
+                    textChanged(mLastSearchedText, ++mSearchGeneration)
+                }
+            }
 
             ensureBackgroundThread {
                 val useRecycleBin = config.useRecycleBin
+                val parentPaths = HashSet<String>()
                 filtered.forEach {
+                    val parent = it.path.getParentPath()
+                    if (parent.isNotEmpty()) {
+                        parentPaths.add(parent)
+                    }
                     if (it.path.startsWith(galleryRecycleBinPath) || !useRecycleBin) {
                         deleteDBPath(it.path)
+                    }
+                }
+                parentPaths.forEach { parentPath ->
+                    if (File(parentPath).exists()) {
+                        updateDirectoryPath(parentPath)
                     }
                 }
             }

@@ -43,6 +43,7 @@ class WidgetConfigureActivity : SimpleActivity() {
 
         if (mWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
             finish()
+            return
         }
 
         binding.configTextColorHolder.beVisibleIf(config.showWidgetFolderName)
@@ -106,13 +107,12 @@ class WidgetConfigureActivity : SimpleActivity() {
         views.setBackgroundColor(R.id.widget_holder, mBgColor)
         AppWidgetManager.getInstance(this)?.updateAppWidget(mWidgetId, views) ?: return
         config.showWidgetFolderName = binding.folderPickerShowFolderName.isChecked
+        storeWidgetColors()
         val widget = Widget(null, mWidgetId, mFolderPath)
         ensureBackgroundThread {
             widgetsDB.insertOrUpdate(widget)
+            requestWidgetUpdate()
         }
-
-        storeWidgetColors()
-        requestWidgetUpdate()
 
         Intent().apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, mWidgetId)

@@ -42,7 +42,7 @@ class ResizeWithPathDialog(val activity: BaseSimpleActivity, val size: Point, va
         widthView.setText(size.x.toString())
         heightView.setText(size.y.toString())
 
-        val ratio = size.x / size.y.toFloat()
+        val ratio = if (size.y > 0 && size.x > 0) size.x / size.y.toFloat() else 1f
 
         widthView.onTextChangeListener {
             if (widthView.hasFocus()) {
@@ -52,7 +52,9 @@ class ResizeWithPathDialog(val activity: BaseSimpleActivity, val size: Point, va
                     width = size.x
                 }
 
-                heightView.setText((width / ratio).toInt().toString())
+                if (ratio > 0f) {
+                    heightView.setText((width / ratio).toInt().toString())
+                }
             }
         }
 

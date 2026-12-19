@@ -12,6 +12,8 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import com.bumptech.glide.request.RequestOptions
+import com.bumptech.glide.signature.ObjectKey
+import java.io.File
 import com.goodwy.commons.extensions.applyColorFilter
 import com.goodwy.commons.extensions.getFileSignature
 import com.goodwy.commons.extensions.setText
@@ -64,15 +66,20 @@ class MyWidgetProvider : AppWidgetProvider() {
                 val width = appWidgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
                 val height = appWidgetOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
 
-                val widgetSize = (max(width, height) * density).toInt()
+                val widgetSize = (max(width, height) * density).toInt().coerceAtLeast(1)
                 val radius =
                     if (widgetSize < 200) context.resources.getDimensionPixelSize(com.goodwy.commons.R.dimen.activity_margin)
                     else context.resources.getDimensionPixelSize(com.goodwy.commons.R.dimen.dialog_corner_radius)
                 try {
+                    val lastMod = try {
+                        File(path).lastModified()
+                    } catch (_: Exception) {
+                        0L
+                    }
                     val image = Glide.with(context)
                         .asBitmap()
                         .load(path)
-                        //.apply(options)
+                        .signature(ObjectKey("$path-$lastMod"))
                         .transform(CenterCrop(), RoundedCorners(radius))
                         .submit(widgetSize, widgetSize)
                         .get()
