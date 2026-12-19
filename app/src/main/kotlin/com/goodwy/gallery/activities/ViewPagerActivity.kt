@@ -238,6 +238,14 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
                 com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this@ViewPagerActivity, "viewpager", this)
             }
+            com.goodwy.gallery.dialogs.MenuCustomizer.attachOverflowPopup(
+                activity = this@ViewPagerActivity,
+                toolbar = binding.mediumViewerToolbar,
+                menuTag = "viewpager",
+                getMenu = { binding.mediumViewerToolbar.menu },
+                onItemClick = { handleViewPagerMenuItemClick(it) },
+                onChanged = { refreshMenuItems() }
+            )
 
             if (visibleBottomActions != 0) {
                 updateBottomActionIcons(currentMedium)
@@ -259,46 +267,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
         updateMenuItemColors(binding.mediumViewerToolbar.menu, baseColor = iconColor, noContrastColor = true)
         binding.mediumViewerToolbar.setOnMenuItemClickListener { menuItem ->
-            if (getCurrentMedium() == null) {
-                return@setOnMenuItemClickListener true
-            }
-
-            when (menuItem.itemId) {
-                R.id.menu_customize_options -> customizeMenu()
-                R.id.menu_set_as -> setAs(getCurrentPath())
-                R.id.menu_slideshow -> initSlideshow()
-                R.id.menu_copy_to -> checkMediaManagementAndCopy(true)
-                R.id.menu_move_to -> moveFileTo()
-                R.id.menu_open_with -> openPath(getCurrentPath(), true)
-                R.id.menu_hide -> toggleFileVisibility(true)
-                R.id.menu_unhide -> toggleFileVisibility(false)
-                R.id.menu_share -> shareMediumPath(getCurrentPath())
-                R.id.menu_delete -> checkDeleteConfirmation()
-                R.id.menu_rename -> checkMediaManagementAndRename()
-                R.id.menu_print -> printFile()
-                R.id.menu_edit -> openEditor(getCurrentPath())
-                R.id.menu_properties -> showProperties()
-                R.id.menu_change_date_time -> changeDateTime()
-                R.id.menu_replace_old -> replaceOldFile()
-                R.id.menu_show_on_map -> showFileOnMap(getCurrentPath())
-                R.id.menu_rotate_right -> rotateImage(90)
-                R.id.menu_rotate_left -> rotateImage(-90)
-                R.id.menu_rotate_one_eighty -> rotateImage(180)
-                R.id.menu_add_to_favorites -> toggleFavorite()
-                R.id.menu_remove_from_favorites -> toggleFavorite()
-                R.id.menu_restore_file -> restoreFile()
-                R.id.menu_force_portrait -> toggleOrientation(SCREEN_ORIENTATION_PORTRAIT)
-                R.id.menu_force_landscape -> toggleOrientation(SCREEN_ORIENTATION_LANDSCAPE)
-                R.id.menu_force_landscape_reverse -> toggleOrientation(SCREEN_ORIENTATION_REVERSE_LANDSCAPE)
-                R.id.menu_default_orientation -> toggleOrientation(SCREEN_ORIENTATION_UNSPECIFIED)
-                R.id.menu_save_as -> saveImageAs()
-                R.id.menu_create_shortcut -> createShortcut()
-                R.id.menu_resize -> resizeImage()
-                R.id.menu_settings -> launchSettings()
-                R.id.menu_copy_to_clipboard -> copyImageToClipboard()
-                else -> return@setOnMenuItemClickListener false
-            }
-            return@setOnMenuItemClickListener true
+            handleViewPagerMenuItemClick(menuItem)
         }
 
         binding.mediumViewerToolbar.setNavigationOnClickListener {
@@ -306,18 +275,46 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
     }
 
-    private fun customizeMenu() {
-        val allItems = mutableListOf<com.goodwy.gallery.dialogs.CustomMenuItem>()
-        val menu = binding.mediumViewerToolbar.menu
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
-            if (item.itemId != R.id.menu_customize_options) {
-                allItems.add(com.goodwy.gallery.dialogs.CustomMenuItem(item.itemId, item.title?.toString() ?: "", item.icon))
-            }
+    private fun handleViewPagerMenuItemClick(menuItem: MenuItem): Boolean {
+        if (getCurrentMedium() == null) {
+            return true
         }
-        com.goodwy.gallery.dialogs.MenuCustomizer.showDialog(this, "viewpager", allItems) {
-            refreshMenuItems()
+
+        when (menuItem.itemId) {
+            R.id.menu_set_as -> setAs(getCurrentPath())
+            R.id.menu_slideshow -> initSlideshow()
+            R.id.menu_copy_to -> checkMediaManagementAndCopy(true)
+            R.id.menu_move_to -> moveFileTo()
+            R.id.menu_open_with -> openPath(getCurrentPath(), true)
+            R.id.menu_hide -> toggleFileVisibility(true)
+            R.id.menu_unhide -> toggleFileVisibility(false)
+            R.id.menu_share -> shareMediumPath(getCurrentPath())
+            R.id.menu_delete -> checkDeleteConfirmation()
+            R.id.menu_rename -> checkMediaManagementAndRename()
+            R.id.menu_print -> printFile()
+            R.id.menu_edit -> openEditor(getCurrentPath())
+            R.id.menu_properties -> showProperties()
+            R.id.menu_change_date_time -> changeDateTime()
+            R.id.menu_replace_old -> replaceOldFile()
+            R.id.menu_show_on_map -> showFileOnMap(getCurrentPath())
+            R.id.menu_rotate_right -> rotateImage(90)
+            R.id.menu_rotate_left -> rotateImage(-90)
+            R.id.menu_rotate_one_eighty -> rotateImage(180)
+            R.id.menu_add_to_favorites -> toggleFavorite()
+            R.id.menu_remove_from_favorites -> toggleFavorite()
+            R.id.menu_restore_file -> restoreFile()
+            R.id.menu_force_portrait -> toggleOrientation(SCREEN_ORIENTATION_PORTRAIT)
+            R.id.menu_force_landscape -> toggleOrientation(SCREEN_ORIENTATION_LANDSCAPE)
+            R.id.menu_force_landscape_reverse -> toggleOrientation(SCREEN_ORIENTATION_REVERSE_LANDSCAPE)
+            R.id.menu_default_orientation -> toggleOrientation(SCREEN_ORIENTATION_UNSPECIFIED)
+            R.id.menu_save_as -> saveImageAs()
+            R.id.menu_create_shortcut -> createShortcut()
+            R.id.menu_resize -> resizeImage()
+            R.id.menu_settings -> launchSettings()
+            R.id.menu_copy_to_clipboard -> copyImageToClipboard()
+            else -> return false
         }
+        return true
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {

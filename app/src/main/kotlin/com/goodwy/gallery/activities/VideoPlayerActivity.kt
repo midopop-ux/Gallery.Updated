@@ -19,6 +19,7 @@ import android.os.Handler
 import android.util.DisplayMetrics
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
@@ -196,27 +197,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
 
         updateMenuItemColors(binding.videoToolbar.menu, forceWhiteIcons = true)
         binding.videoToolbar.setOnMenuItemClickListener { menuItem ->
-            when (menuItem.itemId) {
-                R.id.menu_customize_options -> customizeMenu()
-                R.id.menu_playback_speed -> showPlaybackSpeedPicker()
-                R.id.menu_force_portrait -> toggleOrientation(SCREEN_ORIENTATION_PORTRAIT)
-                R.id.menu_force_landscape -> toggleOrientation(SCREEN_ORIENTATION_LANDSCAPE)
-                R.id.menu_force_landscape_reverse -> toggleOrientation(SCREEN_ORIENTATION_REVERSE_LANDSCAPE)
-                R.id.menu_default_orientation -> toggleOrientation(SCREEN_ORIENTATION_UNSPECIFIED)
-                R.id.menu_open_with -> openPath(mUri!!.toString(), true)
-                R.id.menu_share -> shareMediumPath(mUri!!.toString())
-                R.id.menu_edit -> {
-                    val path = if (mUri?.scheme == "file") mUri?.path ?: "" else (getRealPathFromURI(mUri!!) ?: mUri?.path ?: "")
-                    if (path.isNotEmpty()) {
-                        val editIntent = Intent(this, VideoEditorActivity::class.java).apply {
-                            putExtra("video_path", path)
-                        }
-                        editVideoLauncher.launch(editIntent)
-                    }
-                }
-                else -> return@setOnMenuItemClickListener false
-            }
-            return@setOnMenuItemClickListener true
+            handleVideoPlayerMenuItemClick(menuItem)
         }
 
         binding.videoToolbar.setNavigationOnClickListener {
@@ -225,22 +206,39 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         applyMenuCustomization()
     }
 
-    private fun applyMenuCustomization() {
-        com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this, "video_player", binding.videoToolbar.menu)
+    private fun handleVideoPlayerMenuItemClick(menuItem: MenuItem): Boolean {
+        when (menuItem.itemId) {
+            R.id.menu_playback_speed -> showPlaybackSpeedPicker()
+            R.id.menu_force_portrait -> toggleOrientation(SCREEN_ORIENTATION_PORTRAIT)
+            R.id.menu_force_landscape -> toggleOrientation(SCREEN_ORIENTATION_LANDSCAPE)
+            R.id.menu_force_landscape_reverse -> toggleOrientation(SCREEN_ORIENTATION_REVERSE_LANDSCAPE)
+            R.id.menu_default_orientation -> toggleOrientation(SCREEN_ORIENTATION_UNSPECIFIED)
+            R.id.menu_open_with -> openPath(mUri!!.toString(), true)
+            R.id.menu_share -> shareMediumPath(mUri!!.toString())
+            R.id.menu_edit -> {
+                val path = if (mUri?.scheme == "file") mUri?.path ?: "" else (getRealPathFromURI(mUri!!) ?: mUri?.path ?: "")
+                if (path.isNotEmpty()) {
+                    val editIntent = Intent(this, VideoEditorActivity::class.java).apply {
+                        putExtra("video_path", path)
+                    }
+                    editVideoLauncher.launch(editIntent)
+                }
+            }
+            else -> return false
+        }
+        return true
     }
 
-    private fun customizeMenu() {
-        val allItems = mutableListOf<com.goodwy.gallery.dialogs.CustomMenuItem>()
-        val menu = binding.videoToolbar.menu
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
-            if (item.itemId != R.id.menu_customize_options) {
-                allItems.add(com.goodwy.gallery.dialogs.CustomMenuItem(item.itemId, item.title?.toString() ?: "", item.icon))
-            }
-        }
-        com.goodwy.gallery.dialogs.MenuCustomizer.showDialog(this, "video_player", allItems) {
-            setupOptionsMenu()
-        }
+    private fun applyMenuCustomization() {
+        com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this, "video_player", binding.videoToolbar.menu)
+        com.goodwy.gallery.dialogs.MenuCustomizer.attachOverflowPopup(
+            activity = this,
+            toolbar = binding.videoToolbar,
+            menuTag = "video_player",
+            getMenu = { binding.videoToolbar.menu },
+            onItemClick = { handleVideoPlayerMenuItemClick(it) },
+            onChanged = { applyMenuCustomization() }
+        )
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

@@ -5,18 +5,26 @@ import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.PorterDuff
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.SubMenu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.appcompat.view.menu.MenuItemImpl
+import androidx.appcompat.widget.ActionMenuView
 import androidx.core.view.MenuItemCompat
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,13 +32,17 @@ import androidx.recyclerview.widget.RecyclerView
 import com.goodwy.commons.extensions.adjustAlpha
 import com.goodwy.commons.extensions.applyColorFilter
 import com.goodwy.commons.extensions.getAlertDialogBuilder
+import com.goodwy.commons.extensions.getProperBackgroundColor
 import com.goodwy.commons.extensions.getProperPrimaryColor
 import com.goodwy.commons.extensions.getProperTextColor
 import com.goodwy.commons.extensions.getSharedPrefs
 import com.goodwy.commons.extensions.setupDialogStuff
 import com.goodwy.commons.extensions.toast
 import com.goodwy.gallery.R
+import com.goodwy.gallery.extensions.config
+import java.lang.ref.WeakReference
 import java.util.Collections
+import java.util.WeakHashMap
 
 data class CustomMenuItem(
     val id: Int,
@@ -41,6 +53,8 @@ data class CustomMenuItem(
 object MenuCustomizer {
 
     private val defaultOrderByTag = HashMap<String, List<String>>()
+    private val hookedActionMenuViews = WeakHashMap<ViewGroup, Boolean>()
+    private var activePopupRef: WeakReference<PopupWindow>? = null
 
     private fun getPrefKey(menuTag: String) = "menu_customizer_order_$menuTag"
     private fun getHiddenKey(menuTag: String) = "menu_customizer_hidden_$menuTag"
@@ -130,8 +144,7 @@ object MenuCustomizer {
     fun applyMenuCustomization(activity: Activity, menuTag: String, menu: Menu) {
         if (!defaultOrderByTag.containsKey(menuTag) && menu.size() > 0) {
             val initialKeys = (0 until menu.size()).mapNotNull { idx ->
-                val it = menu.getItem(idx)
-                if (it.itemId != R.id.menu_customize_options) getItemKey(activity, it.itemId) else null
+                getItemKey(activity, menu.getItem(idx).itemId)
             }
             if (initialKeys.isNotEmpty()) {
                 defaultOrderByTag[menuTag] = initialKeys
@@ -147,16 +160,14 @@ object MenuCustomizer {
         }
 
         if (targetKeys.isNotEmpty()) {
-            val currentKeys = (0 until menu.size()).mapNotNull { idx ->
-                val it = menu.getItem(idx)
-                if (it.itemId != R.id.menu_customize_options) getItemKey(activity, it.itemId) else null
+            val currentKeys = (0 until menu.size()).map { idx ->
+                getItemKey(activity, menu.getItem(idx).itemId)
             }
 
             // Compute desired key sequence matching currently inflated menu items
             val keyIndexMap = targetKeys.withIndex().associate { it.value to it.index }
 
             fun resolveRank(itemId: Int, origPos: Int): Int {
-                if (itemId == R.id.menu_customize_options) return Int.MAX_VALUE
                 val key = getItemKey(activity, itemId)
                 return keyIndexMap[key] ?: keyIndexMap[itemId.toString()] ?: (10000 + origPos)
             }
@@ -262,7 +273,7 @@ object MenuCustomizer {
 
         for (i in 0 until menu.size()) {
             val item = menu.getItem(i)
-            if (item.itemId != R.id.menu_customize_options && isItemHidden(activity, menuTag, item.itemId)) {
+            if (isItemHidden(activity, menuTag, item.itemId)) {
                 item.isVisible = false
             }
         }
@@ -445,6 +456,591 @@ object MenuCustomizer {
             holder.text.alpha = alpha
             holder.icon.alpha = alpha
             holder.hideButton.setImageResource(if (isHidden) R.drawable.ic_eye_off else R.drawable.ic_eye_on)
+        }
+
+        override fun getItemCount() = items.size
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun isCurrentlyActionButton(item: MenuItem): Boolean {
+        if (item is MenuItemImpl) {
+            return item.isActionButton
+        }
+        return try {
+            item.javaClass.getMethod("isActionButton").invoke(item) as? Boolean ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun findActionMenuView(root: View?): ActionMenuView? {
+        if (root == null) return null
+        if (root is ActionMenuView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findActionMenuView(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun findOverflowButton(root: View?): View? {
+        if (root == null) return null
+        val overflowDesc = try {
+            root.context.getString(androidx.appcompat.R.string.abc_action_menu_overflow_description)
+        } catch (_: Exception) {
+            ""
+        }
+        if (root.javaClass.simpleName.contains("OverflowMenuButton", ignoreCase = true)) {
+            return root
+        }
+        if (overflowDesc.isNotEmpty() && root.contentDescription?.toString() == overflowDesc) {
+            return root
+        }
+        if (root is ViewGroup) {
+            for (i in root.childCount - 1 downTo 0) {
+                val found = findOverflowButton(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun findActionBarContextView(root: View?): ViewGroup? {
+        if (root == null) return null
+        if (root is ViewGroup && root.javaClass.simpleName.contains("ActionBarContextView", ignoreCase = true)) {
+            return root
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findActionBarContextView(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    fun attachCabOverflowPopup(
+        activity: Activity,
+        menuTag: String,
+        getMenu: () -> Menu?,
+        onItemClick: (MenuItem) -> Boolean,
+        onChanged: () -> Unit
+    ) {
+        val decor = activity.window?.decorView ?: return
+        decor.post {
+            if (activity.isFinishing || activity.isDestroyed) return@post
+            val cabView = findActionBarContextView(decor) ?: return@post
+            attachOverflowPopup(activity, cabView, menuTag, getMenu, onItemClick, onChanged)
+        }
+    }
+
+    fun attachOverflowPopup(
+        activity: Activity,
+        toolbar: ViewGroup?,
+        menuTag: String,
+        getMenu: () -> Menu?,
+        onItemClick: (MenuItem) -> Boolean,
+        onChanged: () -> Unit
+    ) {
+        if (toolbar == null) return
+        val bindOverflowClick = {
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                findOverflowButton(toolbar)?.setOnClickListener { anchor ->
+                    val menu = getMenu() ?: return@setOnClickListener
+                    showOverflowPopup(activity, anchor, menuTag, menu, onItemClick, onChanged)
+                }
+            }
+        }
+
+        toolbar.post {
+            if (activity.isFinishing || activity.isDestroyed) return@post
+            bindOverflowClick()
+            val actionMenuView = findActionMenuView(toolbar)
+            if (actionMenuView != null && !hookedActionMenuViews.containsKey(actionMenuView)) {
+                hookedActionMenuViews[actionMenuView] = true
+                actionMenuView.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                    override fun onChildViewAdded(parent: View?, child: View?) {
+                        actionMenuView.post { bindOverflowClick() }
+                    }
+
+                    override fun onChildViewRemoved(parent: View?, child: View?) {}
+                })
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility", "NotifyDataSetChanged")
+    fun showOverflowPopup(
+        activity: Activity,
+        anchorView: View,
+        menuTag: String,
+        menu: Menu,
+        onItemClick: (MenuItem) -> Boolean,
+        onChanged: () -> Unit
+    ) {
+        activePopupRef?.get()?.dismiss()
+        if (activity.isFinishing || activity.isDestroyed) return
+
+        val prefs: SharedPreferences = activity.getSharedPrefs()
+        val density = activity.resources.displayMetrics.density
+        val screenW = activity.resources.displayMetrics.widthPixels
+        val screenH = activity.resources.displayMetrics.heightPixels
+
+        val isVideoPlayer = menuTag == "video_player"
+        val bgColor = if (isVideoPlayer) {
+            Color.parseColor("#1E1E1E")
+        } else {
+            activity.getProperBackgroundColor().let { bg ->
+                if (bg == Color.BLACK) Color.parseColor("#1E1E1E") else bg
+            }
+        }
+        val textColor = if (isVideoPlayer) Color.WHITE else activity.getProperTextColor()
+        val primaryColor = activity.getProperPrimaryColor()
+        val showIcons = !activity.config.hideIconsInMenu
+
+        val rootView = LayoutInflater.from(activity).inflate(R.layout.popup_overflow_menu, null)
+        rootView.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 12f * density
+            setColor(bgColor)
+            setStroke((1f * density).toInt().coerceAtLeast(1), textColor.adjustAlpha(0.14f))
+        }
+
+        val recyclerView = rootView.findViewById<RecyclerView>(R.id.overflowMenuList)
+        val btnReset = rootView.findViewById<ImageButton>(R.id.btnOverflowReset)
+        val btnEditToggle = rootView.findViewById<ImageButton>(R.id.btnOverflowEditToggle)
+        val headerActions = rootView.findViewById<LinearLayout>(R.id.overflowHeaderActions)
+
+        recyclerView.layoutManager = LinearLayoutManager(activity)
+
+        val anchorLoc = IntArray(2)
+        anchorView.getLocationOnScreen(anchorLoc)
+        val spaceBelow = (screenH - (anchorLoc[1] + anchorView.height) - (24f * density).toInt())
+        val maxListHeight = spaceBelow.coerceIn((180f * density).toInt(), (screenH * 0.68f).toInt())
+        val popupWidth = (268f * density).toInt().coerceAtMost(screenW - (24f * density).toInt())
+
+        val popupWindow = PopupWindow(
+            rootView,
+            popupWidth,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true
+        ).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            isFocusable = true
+            elevation = 12f * density
+            setOnDismissListener {
+                if (activePopupRef?.get() === this) {
+                    activePopupRef = null
+                }
+            }
+        }
+        activePopupRef = WeakReference(popupWindow)
+
+        var isEditMode = false
+        val displayedItems = ArrayList<MenuItem>()
+        val draftHiddenKeys = HashSet<String>()
+
+        fun readSavedHiddenKeys(): HashSet<String> {
+            val raw = prefs.getStringSet(getHiddenKey(menuTag), emptySet()) ?: emptySet()
+            return HashSet(raw)
+        }
+
+        fun loadNormalizedHiddenForMenu(sourceMenu: Menu): HashSet<String> {
+            val raw = readSavedHiddenKeys()
+            val normalized = HashSet<String>()
+            for (i in 0 until sourceMenu.size()) {
+                val it = sourceMenu.getItem(i)
+                val key = getItemKey(activity, it.itemId)
+                if (raw.contains(key) || raw.contains(it.itemId.toString())) {
+                    normalized.add(key)
+                }
+            }
+            return normalized
+        }
+
+        fun buildOrderedItems(sourceMenu: Menu, editMode: Boolean, hiddenKeys: Set<String>): ArrayList<MenuItem> {
+            val result = ArrayList<MenuItem>()
+            for (i in 0 until sourceMenu.size()) {
+                val item = sourceMenu.getItem(i)
+                if (item.title.isNullOrEmpty()) continue
+                if (isCurrentlyActionButton(item)) continue
+                val key = getItemKey(activity, item.itemId)
+                val isHiddenByUser = hiddenKeys.contains(key) || hiddenKeys.contains(item.itemId.toString())
+                if (editMode) {
+                    if (item.isVisible || isHiddenByUser) {
+                        result.add(item)
+                    }
+                } else {
+                    if (item.isVisible && !isHiddenByUser) {
+                        result.add(item)
+                    }
+                }
+            }
+
+            val orderStr = prefs.getString(getPrefKey(menuTag), "") ?: ""
+            if (orderStr.isNotEmpty()) {
+                val tokens = orderStr.split(",").filter { it.isNotEmpty() }
+                val rankMap = tokens.withIndex().associate { it.value to it.index }
+                return result.withIndex()
+                    .sortedBy { (idx, it) ->
+                        val key = getItemKey(activity, it.itemId)
+                        rankMap[key] ?: rankMap[it.itemId.toString()] ?: (10000 + idx)
+                    }
+                    .mapTo(ArrayList()) { it.value }
+            }
+            return result
+        }
+
+        fun saveDraftOrderAndHidden() {
+            val editedKeys = displayedItems.map { getItemKey(activity, it.itemId) }
+            val editedKeySet = editedKeys.toHashSet()
+
+            val existingOrderStr = prefs.getString(getPrefKey(menuTag), "") ?: ""
+            val existingOrder = if (existingOrderStr.isNotEmpty()) {
+                existingOrderStr.split(",").filter { it.isNotEmpty() }
+            } else {
+                defaultOrderByTag[menuTag].orEmpty()
+            }
+
+            // Merge edited overflow order back without scrambling toolbar-pinned items
+            val mergedOrder = ArrayList<String>()
+            var editCursor = 0
+            for (token in existingOrder) {
+                if (token in editedKeySet) {
+                    if (editCursor < editedKeys.size) {
+                        mergedOrder.add(editedKeys[editCursor++])
+                    }
+                } else if (token !in mergedOrder) {
+                    mergedOrder.add(token)
+                }
+            }
+            while (editCursor < editedKeys.size) {
+                val nextKey = editedKeys[editCursor++]
+                if (nextKey !in mergedOrder) {
+                    mergedOrder.add(nextKey)
+                }
+            }
+
+            val updatedHidden = HashSet<String>(readSavedHiddenKeys())
+            editedKeySet.forEach { key ->
+                updatedHidden.remove(key)
+                if (draftHiddenKeys.contains(key)) {
+                    updatedHidden.add(key)
+                }
+            }
+
+            // Clean up any legacy numeric keys for edited items
+            displayedItems.forEach { item ->
+                val numKey = item.itemId.toString()
+                if (numKey != getItemKey(activity, item.itemId)) {
+                    updatedHidden.remove(numKey)
+                }
+            }
+
+            prefs.edit()
+                .putString(getPrefKey(menuTag), mergedOrder.joinToString(","))
+                .putStringSet(getHiddenKey(menuTag), updatedHidden)
+                .apply()
+
+            displayedItems.forEach { item ->
+                val key = getItemKey(activity, item.itemId)
+                item.isVisible = !draftHiddenKeys.contains(key)
+            }
+        }
+
+        lateinit var adapter: OverflowMenuAdapter
+        val itemTouchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+            ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0
+        ) {
+            override fun isLongPressDragEnabled() = isEditMode
+
+            override fun onMove(
+                rv: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                target: RecyclerView.ViewHolder
+            ): Boolean {
+                if (!isEditMode) return false
+                val fromPos = viewHolder.bindingAdapterPosition
+                val toPos = target.bindingAdapterPosition
+                if (fromPos != RecyclerView.NO_POSITION && toPos != RecyclerView.NO_POSITION) {
+                    Collections.swap(displayedItems, fromPos, toPos)
+                    adapter.notifyItemMoved(fromPos, toPos)
+                    return true
+                }
+                return false
+            }
+
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
+        })
+        itemTouchHelper.attachToRecyclerView(recyclerView)
+
+        fun applyModeUI() {
+            val savedHidden = loadNormalizedHiddenForMenu(menu)
+            displayedItems.clear()
+            if (isEditMode) {
+                draftHiddenKeys.clear()
+                draftHiddenKeys.addAll(savedHidden)
+                displayedItems.addAll(buildOrderedItems(menu, editMode = true, hiddenKeys = draftHiddenKeys))
+                btnEditToggle.setImageResource(com.goodwy.commons.R.drawable.ic_check_vector)
+                btnEditToggle.applyColorFilter(primaryColor)
+                btnEditToggle.contentDescription = activity.getString(com.goodwy.commons.R.string.ok)
+                btnReset.visibility = View.VISIBLE
+                btnReset.applyColorFilter(textColor.adjustAlpha(0.75f))
+                recyclerView.setPadding(0, (44f * density).toInt(), 0, (4f * density).toInt())
+                rootView.minimumHeight = (96f * density).toInt()
+            } else {
+                displayedItems.addAll(buildOrderedItems(menu, editMode = false, hiddenKeys = savedHidden))
+                btnEditToggle.setImageResource(com.goodwy.commons.R.drawable.ic_edit_vector)
+                btnEditToggle.applyColorFilter(textColor.adjustAlpha(0.85f))
+                btnEditToggle.contentDescription = activity.getString(R.string.customize_options_menu)
+                btnReset.visibility = View.GONE
+                recyclerView.setPadding(0, (4f * density).toInt(), 0, (4f * density).toInt())
+                rootView.minimumHeight = (48f * density).toInt()
+            }
+
+            headerActions.bringToFront()
+            adapter.isEditMode = isEditMode
+            adapter.notifyDataSetChanged()
+
+            rootView.measure(
+                View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val measuredH = rootView.measuredHeight.coerceAtMost(maxListHeight)
+            val lp = recyclerView.layoutParams
+            lp.height = if (rootView.measuredHeight > maxListHeight) maxListHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+            recyclerView.layoutParams = lp
+            if (popupWindow.isShowing) {
+                popupWindow.update(anchorView, 0, (2f * density).toInt(), popupWidth, measuredH.coerceAtLeast(rootView.minimumHeight))
+            }
+        }
+
+        adapter = OverflowMenuAdapter(
+            activity = activity,
+            items = displayedItems,
+            hiddenKeys = draftHiddenKeys,
+            textColor = textColor,
+            primaryColor = primaryColor,
+            showIcons = showIcons,
+            touchHelper = itemTouchHelper,
+            onItemClick = { clicked ->
+                if (!isEditMode) {
+                    popupWindow.dismiss()
+                    val sub = clicked.subMenu
+                    if (clicked.hasSubMenu() && sub != null && sub.size() > 0) {
+                        showSubMenuPopup(activity, anchorView, sub, bgColor, textColor, primaryColor, onItemClick)
+                    } else {
+                        onItemClick(clicked)
+                    }
+                }
+            },
+            onToggleHide = { item ->
+                val key = getItemKey(activity, item.itemId)
+                if (draftHiddenKeys.contains(key)) {
+                    draftHiddenKeys.remove(key)
+                } else {
+                    draftHiddenKeys.add(key)
+                }
+            }
+        )
+        recyclerView.adapter = adapter
+
+        btnEditToggle.setOnClickListener {
+            if (isEditMode) {
+                saveDraftOrderAndHidden()
+                onChanged()
+                isEditMode = false
+                applyModeUI()
+            } else {
+                isEditMode = true
+                applyModeUI()
+            }
+        }
+
+        btnReset.setOnClickListener {
+            for (i in 0 until menu.size()) {
+                val item = menu.getItem(i)
+                if (isItemHidden(activity, menuTag, item.itemId)) {
+                    item.isVisible = true
+                }
+            }
+            prefs.edit()
+                .remove(getPrefKey(menuTag))
+                .remove(getHiddenKey(menuTag))
+                .apply()
+            activity.toast(R.string.menu_order_reset)
+            onChanged()
+            applyModeUI()
+        }
+
+        applyModeUI()
+        popupWindow.showAsDropDown(anchorView, 0, (2f * density).toInt(), Gravity.END)
+    }
+
+    private fun showSubMenuPopup(
+        activity: Activity,
+        anchorView: View,
+        subMenu: SubMenu,
+        bgColor: Int,
+        textColor: Int,
+        primaryColor: Int,
+        onItemClick: (MenuItem) -> Boolean
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val density = activity.resources.displayMetrics.density
+        val visibleItems = ArrayList<MenuItem>()
+        for (i in 0 until subMenu.size()) {
+            val s = subMenu.getItem(i)
+            if (s.isVisible && !s.title.isNullOrEmpty()) {
+                visibleItems.add(s)
+            }
+        }
+        if (visibleItems.isEmpty()) return
+
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val padV = (4f * density).toInt()
+            setPadding(0, padV, 0, padV)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * density
+                setColor(bgColor)
+                setStroke((1f * density).toInt().coerceAtLeast(1), textColor.adjustAlpha(0.14f))
+            }
+        }
+
+        val popupWidth = (228f * density).toInt().coerceAtMost(activity.resources.displayMetrics.widthPixels - (24f * density).toInt())
+        val popup = PopupWindow(container, popupWidth, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            isFocusable = true
+            elevation = 12f * density
+        }
+        activePopupRef = WeakReference(popup)
+
+        val inflater = LayoutInflater.from(activity)
+        visibleItems.forEach { subItem ->
+            val row = inflater.inflate(R.layout.item_overflow_menu_row, container, false)
+            val title = row.findViewById<TextView>(R.id.overflowItemTitle)
+            title.text = subItem.title
+            title.setTextColor(textColor)
+            row.setOnClickListener {
+                popup.dismiss()
+                onItemClick(subItem)
+            }
+            container.addView(row)
+        }
+
+        popup.showAsDropDown(anchorView, 0, (2f * density).toInt(), Gravity.END)
+    }
+
+    private class OverflowMenuAdapter(
+        private val activity: Activity,
+        private val items: List<MenuItem>,
+        private val hiddenKeys: Set<String>,
+        private val textColor: Int,
+        private val primaryColor: Int,
+        private val showIcons: Boolean,
+        private val touchHelper: ItemTouchHelper,
+        private val onItemClick: (MenuItem) -> Unit,
+        private val onToggleHide: (MenuItem) -> Unit
+    ) : RecyclerView.Adapter<OverflowMenuAdapter.ViewHolder>() {
+
+        var isEditMode: Boolean = false
+
+        class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            val root: View = view.findViewById(R.id.overflowRowRoot)
+            val icon: ImageView = view.findViewById(R.id.overflowItemIcon)
+            val title: TextView = view.findViewById(R.id.overflowItemTitle)
+            val submenuArrow: ImageView = view.findViewById(R.id.overflowSubmenuArrow)
+            val hideBtn: ImageButton = view.findViewById(R.id.overflowItemHide)
+            val dragHandle: ImageView = view.findViewById(R.id.overflowItemDrag)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+            val view = LayoutInflater.from(parent.context).inflate(R.layout.item_overflow_menu_row, parent, false)
+            return ViewHolder(view)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val item = items[position]
+            val density = activity.resources.displayMetrics.density
+            val key = getItemKey(activity, item.itemId)
+            val isHidden = isEditMode && hiddenKeys.contains(key)
+
+            holder.title.text = item.title
+            holder.title.setTextColor(textColor)
+            val rowAlpha = if (isHidden) 0.4f else 1.0f
+            holder.title.alpha = rowAlpha
+
+            val drawableCopy = item.icon?.constantState?.newDrawable()?.mutate() ?: item.icon
+            if (showIcons && drawableCopy != null) {
+                holder.icon.visibility = View.VISIBLE
+                holder.icon.setImageDrawable(drawableCopy)
+                holder.icon.applyColorFilter(if (isEditMode) primaryColor else textColor.adjustAlpha(0.85f))
+                holder.icon.alpha = rowAlpha
+            } else {
+                holder.icon.visibility = View.GONE
+                holder.icon.setImageDrawable(null)
+            }
+
+            if (isEditMode) {
+                holder.root.setPadding(
+                    (16f * density).toInt(),
+                    (6f * density).toInt(),
+                    (8f * density).toInt(),
+                    (6f * density).toInt()
+                )
+                holder.submenuArrow.visibility = View.GONE
+                holder.hideBtn.visibility = View.VISIBLE
+                holder.dragHandle.visibility = View.VISIBLE
+                holder.hideBtn.setImageResource(if (isHidden) R.drawable.ic_eye_off else R.drawable.ic_eye_on)
+                holder.hideBtn.applyColorFilter(textColor.adjustAlpha(0.85f))
+                holder.dragHandle.applyColorFilter(textColor.adjustAlpha(0.6f))
+                holder.root.setOnClickListener(null)
+                holder.root.isClickable = false
+
+                holder.hideBtn.setOnClickListener {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        onToggleHide(items[pos])
+                        notifyItemChanged(pos)
+                    }
+                }
+
+                holder.dragHandle.setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        touchHelper.startDrag(holder)
+                    }
+                    false
+                }
+            } else {
+                // Leave room for the top-end pencil icon on row 0 in normal mode
+                val endPad = if (position == 0) (48f * density).toInt() else (14f * density).toInt()
+                holder.root.setPadding(
+                    (16f * density).toInt(),
+                    (8f * density).toInt(),
+                    endPad,
+                    (8f * density).toInt()
+                )
+                holder.hideBtn.visibility = View.GONE
+                holder.dragHandle.visibility = View.GONE
+                holder.dragHandle.setOnTouchListener(null)
+                holder.hideBtn.setOnClickListener(null)
+                holder.submenuArrow.visibility = if (item.hasSubMenu()) View.VISIBLE else View.GONE
+                holder.submenuArrow.applyColorFilter(textColor.adjustAlpha(0.6f))
+                holder.root.isClickable = true
+                holder.root.setOnClickListener {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        onItemClick(items[pos])
+                    }
+                }
+            }
         }
 
         override fun getItemCount() = items.size

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.text.Html
+import android.view.MenuItem
 import android.view.View
 import androidx.core.graphics.drawable.toDrawable
 import com.google.android.material.appbar.AppBarLayout
@@ -117,26 +118,41 @@ open class PhotoVideoActivity : BaseViewerActivity(), ViewPagerFragment.Fragment
         }
 
         updateMenuItemColors(binding.fragmentViewerToolbar.menu, baseColor = iconColor, noContrastColor = true)
+        com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this, "photo_video", binding.fragmentViewerToolbar.menu)
         binding.fragmentViewerToolbar.setOnMenuItemClickListener { menuItem ->
-            if (mMedium == null || mUri == null) {
-                return@setOnMenuItemClickListener true
-            }
-
-            when (menuItem.itemId) {
-                R.id.menu_set_as -> setAs(mUri!!.toString())
-                R.id.menu_open_with -> openPath(mUri!!.toString(), true)
-                R.id.menu_share -> sharePath(mUri!!.toString())
-                R.id.menu_edit -> openEditor(mUri!!.toString())
-                R.id.menu_properties -> showProperties()
-                R.id.menu_show_on_map -> showFileOnMap(mUri!!.toString())
-                else -> return@setOnMenuItemClickListener false
-            }
-            return@setOnMenuItemClickListener true
+            handlePhotoVideoMenuItemClick(menuItem)
         }
+        com.goodwy.gallery.dialogs.MenuCustomizer.attachOverflowPopup(
+            activity = this,
+            toolbar = binding.fragmentViewerToolbar,
+            menuTag = "photo_video",
+            getMenu = { binding.fragmentViewerToolbar.menu },
+            onItemClick = { handlePhotoVideoMenuItemClick(it) },
+            onChanged = {
+                com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this, "photo_video", binding.fragmentViewerToolbar.menu)
+            }
+        )
 
         binding.fragmentViewerToolbar.setNavigationOnClickListener {
             finish()
         }
+    }
+
+    private fun handlePhotoVideoMenuItemClick(menuItem: MenuItem): Boolean {
+        if (mMedium == null || mUri == null) {
+            return true
+        }
+
+        when (menuItem.itemId) {
+            R.id.menu_set_as -> setAs(mUri!!.toString())
+            R.id.menu_open_with -> openPath(mUri!!.toString(), true)
+            R.id.menu_share -> sharePath(mUri!!.toString())
+            R.id.menu_edit -> openEditor(mUri!!.toString())
+            R.id.menu_properties -> showProperties()
+            R.id.menu_show_on_map -> showFileOnMap(mUri!!.toString())
+            else -> return false
+        }
+        return true
     }
 
     private fun checkIntent(savedInstanceState: Bundle? = null) {

@@ -184,28 +184,19 @@ class MediaAdapter(
 
             com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(activity, "cab_media", this)
         }
-    }
-
-    private fun customizeCabMenu() {
-        val allItems = mutableListOf<com.goodwy.gallery.dialogs.CustomMenuItem>()
-        val menu = actMode?.menu ?: return
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
-            if (item.itemId != R.id.menu_customize_options && item.title != null) {
-                allItems.add(com.goodwy.gallery.dialogs.CustomMenuItem(item.itemId, item.title.toString(), item.icon))
-            }
-        }
-        com.goodwy.gallery.dialogs.MenuCustomizer.showDialog(activity, "cab_media", allItems) {
-            actMode?.invalidate()
-        }
+        com.goodwy.gallery.dialogs.MenuCustomizer.attachCabOverflowPopup(
+            activity = activity,
+            menuTag = "cab_media",
+            getMenu = { actMode?.menu },
+            onItemClick = {
+                actionItemPressed(it.itemId)
+                true
+            },
+            onChanged = { actMode?.invalidate() }
+        )
     }
 
     override fun actionItemPressed(id: Int) {
-        if (id == R.id.menu_customize_options) {
-            customizeCabMenu()
-            return
-        }
-
         if (selectedKeys.isEmpty()) {
             return
         }

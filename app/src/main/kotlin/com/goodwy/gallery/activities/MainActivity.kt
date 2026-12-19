@@ -450,6 +450,15 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
             com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this@MainActivity, "main", this)
         }
+        val toolbar = binding.mainMenu.requireToolbar()
+        com.goodwy.gallery.dialogs.MenuCustomizer.attachOverflowPopup(
+            activity = this,
+            toolbar = toolbar,
+            menuTag = "main",
+            getMenu = { toolbar.menu },
+            onItemClick = { handleMainMenuItemClick(it) },
+            onChanged = { refreshMenuItems() }
+        )
     }
 
     private fun setupOptionsMenu() {
@@ -494,43 +503,32 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
 
         binding.mainMenu.requireToolbar().setOnMenuItemClickListener { menuItem ->
-            when (menuItem.itemId) {
-                R.id.menu_customize_options -> customizeMenu()
-                R.id.search -> launchSearchActivity()
-                R.id.show_all -> showAllMedia()
-                R.id.sort -> showSortingDialog()
-                R.id.filter -> showFilterMediaDialog()
-                R.id.open_camera -> launchCamera()
-                R.id.change_view_type -> changeViewType()
-                R.id.temporarily_show_hidden -> tryToggleTemporarilyShowHidden()
-                R.id.stop_showing_hidden -> tryToggleTemporarilyShowHidden()
-                R.id.temporarily_show_excluded -> tryToggleTemporarilyShowExcluded()
-                R.id.stop_showing_excluded -> tryToggleTemporarilyShowExcluded()
-                R.id.create_new_folder -> createNewFolder()
-                R.id.open_recycle_bin -> openRecycleBin()
-                R.id.column_count -> changeColumnCount()
-                R.id.set_as_default_folder -> setAsDefaultFolder()
-//                R.id.more_apps_from_us -> launchMoreAppsFromUsIntent()
-                R.id.settings -> launchSettings()
-                R.id.about -> launchAbout()
-                else -> return@setOnMenuItemClickListener false
-            }
-            return@setOnMenuItemClickListener true
+            handleMainMenuItemClick(menuItem)
         }
     }
 
-    private fun customizeMenu() {
-        val allItems = mutableListOf<com.goodwy.gallery.dialogs.CustomMenuItem>()
-        val menu = binding.mainMenu.requireToolbar().menu
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
-            if (item.itemId != R.id.menu_customize_options) {
-                allItems.add(com.goodwy.gallery.dialogs.CustomMenuItem(item.itemId, item.title?.toString() ?: "", item.icon))
-            }
+    private fun handleMainMenuItemClick(menuItem: MenuItem): Boolean {
+        when (menuItem.itemId) {
+            R.id.search -> launchSearchActivity()
+            R.id.show_all -> showAllMedia()
+            R.id.sort -> showSortingDialog()
+            R.id.filter -> showFilterMediaDialog()
+            R.id.open_camera -> launchCamera()
+            R.id.change_view_type -> changeViewType()
+            R.id.temporarily_show_hidden -> tryToggleTemporarilyShowHidden()
+            R.id.stop_showing_hidden -> tryToggleTemporarilyShowHidden()
+            R.id.temporarily_show_excluded -> tryToggleTemporarilyShowExcluded()
+            R.id.stop_showing_excluded -> tryToggleTemporarilyShowExcluded()
+            R.id.create_new_folder -> createNewFolder()
+            R.id.open_recycle_bin -> openRecycleBin()
+            R.id.column_count -> changeColumnCount()
+            R.id.set_as_default_folder -> setAsDefaultFolder()
+//            R.id.more_apps_from_us -> launchMoreAppsFromUsIntent()
+            R.id.settings -> launchSettings()
+            R.id.about -> launchAbout()
+            else -> return false
         }
-        com.goodwy.gallery.dialogs.MenuCustomizer.showDialog(this, "main", allItems) {
-            refreshMenuItems()
-        }
+        return true
     }
 
     private fun updateMenuColors() {

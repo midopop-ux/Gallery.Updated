@@ -379,6 +379,15 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
             com.goodwy.gallery.dialogs.MenuCustomizer.applyMenuCustomization(this@MediaActivity, "media", this)
         }
+        val toolbar = binding.mediaMenu.requireToolbar()
+        com.goodwy.gallery.dialogs.MenuCustomizer.attachOverflowPopup(
+            activity = this,
+            toolbar = toolbar,
+            menuTag = "media",
+            getMenu = { toolbar.menu },
+            onItemClick = { handleMediaMenuItemClick(it) },
+            onChanged = { refreshMenuItems() }
+        )
     }
 
     private fun setupOptionsMenu() {
@@ -418,47 +427,36 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         binding.mediaMenu.requireToolbar().setOnMenuItemClickListener { menuItem ->
-            when (menuItem.itemId) {
-                R.id.menu_customize_options -> customizeMenu()
-                R.id.search -> launchSearchActivity()
-                R.id.folder_view -> switchToFolderView()
-                R.id.sort -> showSortingDialog()
-                R.id.filter -> showFilterMediaDialog()
-                R.id.empty_recycle_bin -> emptyRecycleBin()
-                R.id.empty_disable_recycle_bin -> emptyAndDisableRecycleBin()
-                R.id.restore_all_files -> restoreAllFiles()
-                R.id.toggle_filename -> toggleFilenameVisibility()
-                R.id.open_camera -> launchCamera()
-                R.id.change_view_type -> changeViewType()
-                R.id.group -> showGroupByDialog()
-                R.id.create_new_folder -> createNewFolder()
-                R.id.open_recycle_bin -> openRecycleBin()
-                R.id.temporarily_show_hidden -> tryToggleTemporarilyShowHidden()
-                R.id.stop_showing_hidden -> tryToggleTemporarilyShowHidden()
-                R.id.column_count -> changeColumnCount()
-                R.id.set_as_default_folder -> setAsDefaultFolder()
-                R.id.unset_as_default_folder -> unsetAsDefaultFolder()
-                R.id.slideshow -> startSlideshow()
-                R.id.settings -> launchSettings()
-                R.id.about -> launchAbout()
-                else -> return@setOnMenuItemClickListener false
-            }
-            return@setOnMenuItemClickListener true
+            handleMediaMenuItemClick(menuItem)
         }
     }
 
-    private fun customizeMenu() {
-        val allItems = mutableListOf<com.goodwy.gallery.dialogs.CustomMenuItem>()
-        val menu = binding.mediaMenu.requireToolbar().menu
-        for (i in 0 until menu.size()) {
-            val item = menu.getItem(i)
-            if (item.itemId != R.id.menu_customize_options) {
-                allItems.add(com.goodwy.gallery.dialogs.CustomMenuItem(item.itemId, item.title?.toString() ?: "", item.icon))
-            }
+    private fun handleMediaMenuItemClick(menuItem: MenuItem): Boolean {
+        when (menuItem.itemId) {
+            R.id.search -> launchSearchActivity()
+            R.id.folder_view -> switchToFolderView()
+            R.id.sort -> showSortingDialog()
+            R.id.filter -> showFilterMediaDialog()
+            R.id.empty_recycle_bin -> emptyRecycleBin()
+            R.id.empty_disable_recycle_bin -> emptyAndDisableRecycleBin()
+            R.id.restore_all_files -> restoreAllFiles()
+            R.id.toggle_filename -> toggleFilenameVisibility()
+            R.id.open_camera -> launchCamera()
+            R.id.change_view_type -> changeViewType()
+            R.id.group -> showGroupByDialog()
+            R.id.create_new_folder -> createNewFolder()
+            R.id.open_recycle_bin -> openRecycleBin()
+            R.id.temporarily_show_hidden -> tryToggleTemporarilyShowHidden()
+            R.id.stop_showing_hidden -> tryToggleTemporarilyShowHidden()
+            R.id.column_count -> changeColumnCount()
+            R.id.set_as_default_folder -> setAsDefaultFolder()
+            R.id.unset_as_default_folder -> unsetAsDefaultFolder()
+            R.id.slideshow -> startSlideshow()
+            R.id.settings -> launchSettings()
+            R.id.about -> launchAbout()
+            else -> return false
         }
-        com.goodwy.gallery.dialogs.MenuCustomizer.showDialog(this, "media", allItems) {
-            refreshMenuItems()
-        }
+        return true
     }
 
     private fun launchSearchActivity() {
