@@ -169,6 +169,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     private var croppingStickerLayer: StickerLayer? = null
     private var isSubtractActive = false
     private var isApplyingSubtract = false
+    private var isCommittingBaseCrop = false
 
     private var cropInitialRect: Rect? = null
     private var cropWasModified = false
@@ -329,7 +330,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
     private fun refreshMenuItems() {
         binding.editorToolbar.menu.apply {
-            val canUndo = sessionUndoStack.isNotEmpty()
+            val canUndo = sessionUndoStack.isNotEmpty() || hasPendingBaseCropChanges()
             val canRedo = sessionRedoStack.isNotEmpty()
 
             findItem(R.id.undo)?.isVisible = !isCropIntent
@@ -655,26 +656,33 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     ): Bitmap? {
         if (previewWholeRect.width() <= 0 || previewWholeRect.height() <= 0) return null
         val fullSrc = renderFinalBitmapSync(fullResolution = true, autoCropToBounds = false)
-        val scaleX = fullSrc.width.toFloat() / previewWholeRect.width().toFloat()
-        val scaleY = fullSrc.height.toFloat() / previewWholeRect.height().toFloat()
+        val transformedSrc = if (rotatedDegrees != 0 || flipH || flipV) {
+            val matrix = Matrix().apply {
+                setRotate(rotatedDegrees.toFloat(), fullSrc.width / 2f, fullSrc.height / 2f)
+                postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+            }
+            Bitmap.createBitmap(fullSrc, 0, 0, fullSrc.width, fullSrc.height, matrix, true)
+        } else {
+            fullSrc
+        }
 
-        val left = (previewCropRect.left * scaleX).roundToInt().coerceIn(0, max(0, fullSrc.width - 1))
-        val top = (previewCropRect.top * scaleY).roundToInt().coerceIn(0, max(0, fullSrc.height - 1))
-        val right = (previewCropRect.right * scaleX).roundToInt().coerceIn(left + 1, fullSrc.width)
-        val bottom = (previewCropRect.bottom * scaleY).roundToInt().coerceIn(top + 1, fullSrc.height)
+        val scaleX = transformedSrc.width.toFloat() / previewWholeRect.width().toFloat()
+        val scaleY = transformedSrc.height.toFloat() / previewWholeRect.height().toFloat()
+
+        val left = (previewCropRect.left * scaleX).roundToInt().coerceIn(0, max(0, transformedSrc.width - 1))
+        val top = (previewCropRect.top * scaleY).roundToInt().coerceIn(0, max(0, transformedSrc.height - 1))
+        val right = (previewCropRect.right * scaleX).roundToInt().coerceIn(left + 1, transformedSrc.width)
+        val bottom = (previewCropRect.bottom * scaleY).roundToInt().coerceIn(top + 1, transformedSrc.height)
         val cropW = right - left
         val cropH = bottom - top
         if (cropW <= 0 || cropH <= 0) return null
 
-        val matrix = Matrix().apply {
-            setRotate(rotatedDegrees.toFloat(), fullSrc.width / 2f, fullSrc.height / 2f)
-            postScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+        val result = Bitmap.createBitmap(transformedSrc, left, top, cropW, cropH)
+        return if (result === fullSrc) {
+            fullSrc.copy(Bitmap.Config.ARGB_8888, true)
+        } else {
+            result
         }
-        var result = Bitmap.createBitmap(fullSrc, left, top, cropW, cropH, matrix, true)
-        if (result === fullSrc) {
-            result = fullSrc.copy(Bitmap.Config.ARGB_8888, true)
-        }
-        return result
     }
 
     private fun cropActiveImage() {
@@ -716,6 +724,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun commitBaseCropIfModified(onDone: () -> Unit) {
+        if (isCommittingBaseCrop) return
         if (isCropIntent || croppingStickerLayer != null || !binding.cropImageView.isVisible()) {
             cropUsedPreviewBitmap = false
             binding.cropImageView.beGone()
@@ -745,52 +754,59 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         val flipH = binding.cropImageView.isFlippedHorizontally
         val flipV = binding.cropImageView.isFlippedVertically
 
+        isCommittingBaseCrop = true
         lifecycleScope.launch {
-            val cropped = withContext(Dispatchers.Default) {
-                try {
-                    if (useFullRes && previewCropRect != null && previewWholeRect != null) {
-                        cropFullResolutionFromPreviewSync(
-                            previewCropRect,
-                            previewWholeRect,
-                            rotatedDegrees,
-                            flipH,
-                            flipV
-                        )
-                    } else {
-                        binding.cropImageView.getCroppedImage()
-                    }
-                } catch (_: Exception) {
-                    null
-                }
-            }
-            if (!isFinishing && !isDestroyed) {
-                if (cropped != null) {
-                    pushSessionSnapshot()
-                    filterInitialBitmap = cropped
-                    previewBaseBitmap = makePreviewBitmap(cropped)
-                    hasBaseCropApplied = true
-                    resizeWidth = 0
-                    resizeHeight = 0
-
-                    if (cropSnapshotBaked) {
-                        currentAppliedFilter = null
-                        adjustParameters = AdjustParameters()
-                        canvasOpacity = 1.0f
-                        binding.editorDrawCanvas.clearCanvas()
-                        binding.freestyleOverlayView.layers.clear()
-                        binding.freestyleOverlayView.activeLayer = null
-                        if (isCollageMode) {
-                            collageBgPhotoBitmap = cropped
+            try {
+                val cropped = withContext(Dispatchers.Default) {
+                    try {
+                        if (useFullRes && previewCropRect != null && previewWholeRect != null) {
+                            cropFullResolutionFromPreviewSync(
+                                previewCropRect,
+                                previewWholeRect,
+                                rotatedDegrees,
+                                flipH,
+                                flipV
+                            )
+                        } else {
+                            binding.cropImageView.getCroppedImage()
                         }
-                        // Reset filter thumbnails adapter to reflect newly cropped base
-                        binding.bottomEditorFilterActions.bottomActionsFilterList.adapter = null
+                    } catch (_: Exception) {
+                        null
                     }
-                    binding.editorDrawCanvas.setImageDimensions(cropped.width, cropped.height)
                 }
-                cropUsedPreviewBitmap = false
-                binding.cropImageView.beGone()
-                binding.cropImageView.setImageBitmap(null)
-                onDone()
+                if (!isFinishing && !isDestroyed) {
+                    if (cropped != null) {
+                        pushSessionSnapshot()
+                        filterInitialBitmap = cropped
+                        previewBaseBitmap = makePreviewBitmap(cropped)
+                        hasBaseCropApplied = true
+                        resizeWidth = 0
+                        resizeHeight = 0
+
+                        if (cropSnapshotBaked) {
+                            currentAppliedFilter = null
+                            adjustParameters = AdjustParameters()
+                            canvasOpacity = 1.0f
+                            binding.editorDrawCanvas.clearCanvas()
+                            binding.freestyleOverlayView.layers.clear()
+                            binding.freestyleOverlayView.activeLayer = null
+                            if (isCollageMode) {
+                                collageBgPhotoBitmap = cropped
+                            }
+                            // Reset filter thumbnails adapter to reflect newly cropped base
+                            binding.bottomEditorFilterActions.bottomActionsFilterList.adapter = null
+                            lastFilterLayer = null
+                        }
+                        binding.editorDrawCanvas.setImageDimensions(cropped.width, cropped.height)
+                    }
+                    cropUsedPreviewBitmap = false
+                    binding.cropImageView.beGone()
+                    binding.cropImageView.setImageBitmap(null)
+                    isCommittingBaseCrop = false
+                    onDone()
+                }
+            } finally {
+                isCommittingBaseCrop = false
             }
         }
     }
@@ -815,6 +831,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun startSaveFlow(overwrite: Boolean) {
+        if (isCommittingBaseCrop) return
         if (isSubtractActive) {
             applySubtract { startSaveFlow(overwrite) }
             return
@@ -1123,6 +1140,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun switchPrimaryAction(targetAction: Int) {
+        if (isCommittingBaseCrop) return
         if (isSubtractActive) {
             isSubtractActive = false
             binding.subtractOverlayView.beGone()
@@ -1203,6 +1221,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.bottomEditorCropRotateActions.bottomRotate.setOnClickListener {
             cropWasModified = true
             binding.cropImageView.rotateImage(90)
+            refreshMenuItems()
         }
 
         binding.bottomEditorCropRotateActions.bottomResize.beGoneIf(isCropIntent)
@@ -1213,11 +1232,13 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.bottomEditorCropRotateActions.bottomFlipHorizontally.setOnClickListener {
             cropWasModified = true
             binding.cropImageView.flipImageHorizontally()
+            refreshMenuItems()
         }
 
         binding.bottomEditorCropRotateActions.bottomFlipVertically.setOnClickListener {
             cropWasModified = true
             binding.cropImageView.flipImageVertically()
+            refreshMenuItems()
         }
 
         binding.bottomEditorCropRotateActions.bottomSubtract.beGoneIf(isCropIntent)
@@ -1518,6 +1539,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
     private fun setupFiltersAdapterForBase() {
         if (lastFilterLayer == null && binding.bottomEditorFilterActions.bottomActionsFilterList.adapter != null) {
+            getFiltersAdapter()?.selectFilterByName(currentAppliedFilter?.name)
             return
         }
         lastFilterLayer = null
@@ -1547,6 +1569,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
     private fun setupFiltersAdapterForLayer(layer: StickerLayer, forceReload: Boolean = false) {
         if (lastFilterLayer == layer && !forceReload && binding.bottomEditorFilterActions.bottomActionsFilterList.adapter != null) {
+            getFiltersAdapter()?.selectFilterByName(layer.currentFilter?.name)
             return
         }
         lastFilterLayer = layer
@@ -1629,6 +1652,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             ?: if (isCollageMode && collageBgPhotoBitmap == null) binding.freestyleOverlayView.layers.lastOrNull() else null
 
         if (targetLayer != null) {
+            if (targetLayer.currentFilter?.name == chosenFilter?.name) return
             pushSessionSnapshot()
             targetLayer.currentFilter = chosenFilter
             val base = targetLayer.baseUnadjustedBitmap
@@ -1649,6 +1673,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         if (previewBaseBitmap != null || filterInitialBitmap != null) {
+            if (currentAppliedFilter?.name == chosenFilter?.name) return
             pushSessionSnapshot()
             currentAppliedFilter = chosenFilter
             renderWorkingBaseToView()
@@ -2181,7 +2206,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     override fun toggleUndoVisibility(visible: Boolean) {
-        val showUndo = sessionUndoStack.isNotEmpty()
+        val showUndo = sessionUndoStack.isNotEmpty() || hasPendingBaseCropChanges()
         binding.editorToolbar.menu.findItem(R.id.undo)?.apply {
             isEnabled = showUndo
             val baseColor = if (baseConfig.topAppBarColorIcon) getProperPrimaryColor() else Color.WHITE
@@ -2228,7 +2253,28 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         refreshMenuItems()
     }
 
+    private fun hasPendingBaseCropChanges(): Boolean {
+        if (isCropIntent || croppingStickerLayer != null || currPrimaryAction != PRIMARY_ACTION_CROP_ROTATE ||
+            isSubtractActive || !binding.cropImageView.isVisible()
+        ) {
+            return false
+        }
+        val currentRect = binding.cropImageView.cropRect
+        val rotChanged = binding.cropImageView.rotatedDegrees != 0 ||
+            binding.cropImageView.isFlippedHorizontally ||
+            binding.cropImageView.isFlippedVertically
+        val rectChanged = cropInitialRect != null && currentRect != null && currentRect != cropInitialRect
+        return cropWasModified || rotChanged || rectChanged
+    }
+
     private fun undoSession() {
+        if (isCommittingBaseCrop) return
+        if (hasPendingBaseCropChanges()) {
+            cropWasModified = false
+            loadCropImageView()
+            refreshMenuItems()
+            return
+        }
         if (sessionUndoStack.isEmpty()) return
         sessionRedoStack.addLast(captureSessionSnapshot())
         val previous = sessionUndoStack.removeLast()
@@ -2236,6 +2282,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
     }
 
     private fun redoSession() {
+        if (isCommittingBaseCrop) return
         if (sessionRedoStack.isEmpty()) return
         sessionUndoStack.addLast(captureSessionSnapshot())
         val next = sessionRedoStack.removeLast()
@@ -2254,6 +2301,8 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             currPrimaryAction = PRIMARY_ACTION_STICKER
         }
 
+        val prevBase = filterInitialBitmap
+        val prevPreview = previewBaseBitmap
         filterInitialBitmap = snap.baseBitmap
         previewBaseBitmap = snap.previewBitmap
         currentAppliedFilter = snap.appliedFilter
@@ -2264,6 +2313,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         hasBaseCropApplied = snap.hasBaseCropApplied
         resizeWidth = snap.resizeWidth
         resizeHeight = snap.resizeHeight
+        val baseChanged = prevBase !== snap.baseBitmap || prevPreview !== snap.previewBitmap
 
         renderWorkingBaseToView()
         val isCropActive = currPrimaryAction == PRIMARY_ACTION_CROP_ROTATE && !isSubtractActive && croppingStickerLayer == null
@@ -2282,6 +2332,11 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             val w = filterInitialBitmap?.width ?: previewBaseBitmap?.width ?: 0
             val h = filterInitialBitmap?.height ?: previewBaseBitmap?.height ?: 0
             binding.subtractOverlayView.setImageDimensions(w, h)
+        }
+
+        if (baseChanged) {
+            binding.bottomEditorFilterActions.bottomActionsFilterList.adapter = null
+            lastFilterLayer = null
         }
 
         updateCanvasBackgroundToggleText()
@@ -2430,8 +2485,19 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         binding.bottomEditorAdjustActions.adjustTabVignette.setOnClickListener { currentAdjustTab = 6; updateAdjustSliderUI() }
 
         resetBtn.setOnClickListener {
-            pushSessionSnapshot()
             val targetParams = binding.freestyleOverlayView.activeLayer?.adjustParameters ?: adjustParameters
+            val currentVal = when (currentAdjustTab) {
+                0 -> targetParams.brightness
+                1 -> targetParams.highlights
+                2 -> targetParams.shadows
+                3 -> targetParams.contrast
+                4 -> targetParams.saturation
+                5 -> targetParams.warmth
+                6 -> targetParams.vignette
+                else -> 0f
+            }
+            if (currentVal == 0f) return@setOnClickListener
+            pushSessionSnapshot()
             when (currentAdjustTab) {
                 0 -> targetParams.brightness = 0f
                 1 -> targetParams.highlights = 0f
@@ -2471,7 +2537,17 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
             override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                 adjustTrackingSnapshot?.let { beforeSnap ->
-                    pushSessionSnapshot(beforeSnap)
+                    val activeLayer = binding.freestyleOverlayView.activeLayer
+                    val changed = if (activeLayer != null) {
+                        val activeIdx = binding.freestyleOverlayView.layers.indexOf(activeLayer)
+                        val prevLayer = beforeSnap.stickerSnapshot.layersSnapshots.getOrNull(activeIdx)
+                        prevLayer != null && prevLayer.adjustParameters != activeLayer.adjustParameters
+                    } else {
+                        beforeSnap.adjustParams != adjustParameters
+                    }
+                    if (changed) {
+                        pushSessionSnapshot(beforeSnap)
+                    }
                     adjustTrackingSnapshot = null
                 }
                 refreshMenuItems()
@@ -2550,7 +2626,17 @@ class EditActivity : BaseCropActivity(), CanvasListener {
 
             override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                 opacityTrackingSnapshot?.let { beforeSnap ->
-                    pushSessionSnapshot(beforeSnap)
+                    val active = overlay.activeLayer
+                    val changed = if (active != null) {
+                        val activeIdx = overlay.layers.indexOf(active)
+                        val prevLayer = beforeSnap.stickerSnapshot.layersSnapshots.getOrNull(activeIdx)
+                        prevLayer != null && prevLayer.opacity != active.opacity
+                    } else {
+                        beforeSnap.canvasOpacity != canvasOpacity
+                    }
+                    if (changed) {
+                        pushSessionSnapshot(beforeSnap)
+                    }
                     opacityTrackingSnapshot = null
                 }
                 refreshMenuItems()

@@ -66,6 +66,7 @@ import com.goodwy.gallery.R
 import com.goodwy.gallery.databinding.ActivityVideoEditorBinding
 import com.google.android.material.button.MaterialButton
 import java.io.File
+import java.util.ArrayDeque
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -98,9 +99,22 @@ class VideoEditorActivity : SimpleActivity() {
     private var navBarBottomInset: Int = 0
     private var baseOverlayBottomPad: Int = 0
 
+    private data class VideoEditSnapshot(
+        val startCutMs: Long,
+        val endCutMs: Long,
+        val selectedCropRect: Rect?,
+        val selectedSpeed: Float,
+        val isMuted: Boolean
+    )
+
     private val progressHandler = Handler(Looper.getMainLooper())
     private var isDraggingStart = false
     private var isDraggingEnd = false
+    private var dragStartSnapshot: VideoEditSnapshot? = null
+    private var isRestoringHistory = false
+    private val undoStack = ArrayDeque<VideoEditSnapshot>()
+    private val redoStack = ArrayDeque<VideoEditSnapshot>()
+    private val maxHistorySize = 20
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -214,11 +228,83 @@ class VideoEditorActivity : SimpleActivity() {
         endCutMs = durationMs
     }
 
+    private fun captureEditSnapshot(): VideoEditSnapshot = VideoEditSnapshot(
+        startCutMs = startCutMs,
+        endCutMs = endCutMs,
+        selectedCropRect = selectedCropRect?.let { Rect(it) },
+        selectedSpeed = selectedSpeed,
+        isMuted = isMuted
+    )
+
+    private fun pushHistorySnapshot(snapshot: VideoEditSnapshot = captureEditSnapshot()) {
+        if (undoStack.lastOrNull() == snapshot) return
+        undoStack.addLast(snapshot)
+        if (undoStack.size > maxHistorySize) {
+            undoStack.removeFirst()
+        }
+        redoStack.clear()
+        updateHistoryButtons()
+    }
+
+    private fun undoEdit() {
+        if (undoStack.isEmpty()) return
+        redoStack.addLast(captureEditSnapshot())
+        restoreEditSnapshot(undoStack.removeLast())
+    }
+
+    private fun redoEdit() {
+        if (redoStack.isEmpty()) return
+        undoStack.addLast(captureEditSnapshot())
+        restoreEditSnapshot(redoStack.removeLast())
+    }
+
+    private fun restoreEditSnapshot(snapshot: VideoEditSnapshot) {
+        isRestoringHistory = true
+        try {
+            startCutMs = snapshot.startCutMs
+            endCutMs = snapshot.endCutMs
+            selectedCropRect = snapshot.selectedCropRect?.let { Rect(it) }
+            selectedSpeed = snapshot.selectedSpeed
+            isMuted = snapshot.isMuted
+
+            updateHandlePositions()
+            updateTimeLabels()
+            val speedRadioId = when (selectedSpeed) {
+                0.5f -> R.id.speed05x
+                1.5f -> R.id.speed15x
+                2.0f -> R.id.speed2x
+                else -> R.id.speed1x
+            }
+            binding.speedOptionsGroup.check(speedRadioId)
+            exoPlayer?.setPlaybackSpeed(selectedSpeed)
+            exoPlayer?.volume = if (isMuted) 0f else 1f
+            binding.btnToggleMute.setImageResource(
+                if (isMuted) R.drawable.ic_vector_no_sound else R.drawable.ic_volume_up_vector
+            )
+            exoPlayer?.seekTo(startCutMs)
+        } finally {
+            isRestoringHistory = false
+        }
+        updateHistoryButtons()
+    }
+
+    private fun updateHistoryButtons() {
+        val canUndo = undoStack.isNotEmpty()
+        val canRedo = redoStack.isNotEmpty()
+        binding.btnUndo.isEnabled = canUndo
+        binding.btnUndo.alpha = if (canUndo) 1.0f else 0.3f
+        binding.btnRedo.isEnabled = canRedo
+        binding.btnRedo.alpha = if (canRedo) 1.0f else 0.3f
+    }
+
     private fun setupTopBar() {
         binding.btnBack.setImageResource(com.goodwy.commons.R.drawable.ic_chevron_left_vector)
         binding.btnBack.setOnClickListener {
             finish()
         }
+        binding.btnUndo.setOnClickListener { undoEdit() }
+        binding.btnRedo.setOnClickListener { redoEdit() }
+        updateHistoryButtons()
     }
 
     private fun setupPlayer() {
@@ -302,6 +388,7 @@ class VideoEditorActivity : SimpleActivity() {
         }
 
         binding.btnToggleMute.setOnClickListener {
+            pushHistorySnapshot()
             isMuted = !isMuted
             player.volume = if (isMuted) 0f else 1f
             binding.btnToggleMute.setImageResource(
@@ -397,6 +484,7 @@ class VideoEditorActivity : SimpleActivity() {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     isDraggingStart = true
+                    dragStartSnapshot = captureEditSnapshot()
                     exoPlayer?.pause()
                     true
                 }
@@ -419,6 +507,12 @@ class VideoEditorActivity : SimpleActivity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     isDraggingStart = false
+                    dragStartSnapshot?.let { before ->
+                        if (before.startCutMs != startCutMs || before.endCutMs != endCutMs) {
+                            pushHistorySnapshot(before)
+                        }
+                        dragStartSnapshot = null
+                    }
                     true
                 }
                 else -> false
@@ -429,6 +523,7 @@ class VideoEditorActivity : SimpleActivity() {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     isDraggingEnd = true
+                    dragStartSnapshot = captureEditSnapshot()
                     exoPlayer?.pause()
                     true
                 }
@@ -451,6 +546,12 @@ class VideoEditorActivity : SimpleActivity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     isDraggingEnd = false
+                    dragStartSnapshot?.let { before ->
+                        if (before.startCutMs != startCutMs || before.endCutMs != endCutMs) {
+                            pushHistorySnapshot(before)
+                        }
+                        dragStartSnapshot = null
+                    }
                     true
                 }
                 else -> false
@@ -491,14 +592,19 @@ class VideoEditorActivity : SimpleActivity() {
         val stepMs = 200L
 
         binding.btnStartMinus.setOnClickListener {
-            startCutMs = max(0L, startCutMs - stepMs)
-            updateHandlePositions()
-            updateTimeLabels()
-            exoPlayer?.seekTo(startCutMs)
+            val newStart = max(0L, startCutMs - stepMs)
+            if (newStart != startCutMs) {
+                pushHistorySnapshot()
+                startCutMs = newStart
+                updateHandlePositions()
+                updateTimeLabels()
+                exoPlayer?.seekTo(startCutMs)
+            }
         }
 
         binding.btnStartPlus.setOnClickListener {
             if (startCutMs + stepMs < endCutMs - 500L) {
+                pushHistorySnapshot()
                 startCutMs += stepMs
                 updateHandlePositions()
                 updateTimeLabels()
@@ -508,6 +614,7 @@ class VideoEditorActivity : SimpleActivity() {
 
         binding.btnEndMinus.setOnClickListener {
             if (endCutMs - stepMs > startCutMs + 500L) {
+                pushHistorySnapshot()
                 endCutMs -= stepMs
                 updateHandlePositions()
                 updateTimeLabels()
@@ -516,10 +623,14 @@ class VideoEditorActivity : SimpleActivity() {
         }
 
         binding.btnEndPlus.setOnClickListener {
-            endCutMs = min(durationMs, endCutMs + stepMs)
-            updateHandlePositions()
-            updateTimeLabels()
-            exoPlayer?.seekTo(endCutMs)
+            val newEnd = min(durationMs, endCutMs + stepMs)
+            if (newEnd != endCutMs) {
+                pushHistorySnapshot()
+                endCutMs = newEnd
+                updateHandlePositions()
+                updateTimeLabels()
+                exoPlayer?.seekTo(endCutMs)
+            }
         }
     }
 
@@ -538,12 +649,16 @@ class VideoEditorActivity : SimpleActivity() {
         }
 
         binding.speedOptionsGroup.setOnCheckedChangeListener { _, checkedId ->
-            selectedSpeed = when (checkedId) {
+            val newSpeed = when (checkedId) {
                 R.id.speed05x -> 0.5f
                 R.id.speed15x -> 1.5f
                 R.id.speed2x -> 2.0f
                 else -> 1.0f
             }
+            if (!isRestoringHistory && newSpeed != selectedSpeed) {
+                pushHistorySnapshot()
+            }
+            selectedSpeed = newSpeed
             exoPlayer?.setPlaybackSpeed(selectedSpeed)
         }
     }
@@ -655,10 +770,14 @@ class VideoEditorActivity : SimpleActivity() {
                 val top = (mappedTop and 1.inv()).coerceIn(0, max(0, dispH - evenH))
                 val finalRect = Rect(left, top, left + evenW, top + evenH)
 
-                selectedCropRect = if (finalRect.width() >= dispW - 2 && finalRect.height() >= dispH - 2) {
+                val newCropRect = if (finalRect.width() >= dispW - 2 && finalRect.height() >= dispH - 2) {
                     null
                 } else {
                     finalRect
+                }
+                if (newCropRect != selectedCropRect) {
+                    pushHistorySnapshot()
+                    selectedCropRect = newCropRect
                 }
                 toast(getString(R.string.crop_applied_format, finalRect.width(), finalRect.height()))
             }
