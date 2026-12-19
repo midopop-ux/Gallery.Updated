@@ -121,7 +121,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         setupEdgeToEdge(
             padTopSystem = listOf(binding.mediaMenu),
             padBottomImeAndSystem = listOf(view),
-            moveBottomSystem = listOf(binding.mainTopTabsContainer, binding.btnFreestyleCollageFab),
+            moveBottomSystem = listOf(binding.mainTopTabsContainer),
         )
 
         if (config.changeColourTopBar) {
@@ -132,19 +132,6 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 surfaceColor = useSurfaceColor
             )
         }
-
-        binding.btnFreestyleCollageFab.setOnClickListener {
-            val photoPaths = getMediaAdapter()?.getSelectedPhotoPaths() ?: arrayListOf()
-            if (photoPaths.size >= 2) {
-                getMediaAdapter()?.finishActMode()
-                Intent(this, EditActivity::class.java).apply {
-                    putExtra(EditActivity.EXTRA_IS_COLLAGE, true)
-                    putStringArrayListExtra(EditActivity.EXTRA_COLLAGE_PATHS, photoPaths)
-                    startActivity(this)
-                }
-            }
-        }
-
 
         if (mShowAll) {
             registerFileUpdateListener()
@@ -1286,15 +1273,6 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             setResult(RESULT_OK, this)
         }
         finish()
-    }
-
-    override fun onSelectionChanged(selectedItems: List<ThumbnailItem>) {
-        val photoCount = selectedItems.filterIsInstance<Medium>().count { !it.isVideo() }
-        if (photoCount >= 2) {
-            binding.btnFreestyleCollageFab.show()
-        } else {
-            binding.btnFreestyleCollageFab.hide()
-        }
     }
 
     override fun updateMediaGridDecoration(media: ArrayList<ThumbnailItem>) {
