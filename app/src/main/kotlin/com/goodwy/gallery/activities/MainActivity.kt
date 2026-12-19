@@ -678,7 +678,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
 
         if (shouldUpdate) {
-            val snapshot = synchronized(dirs) { ArrayList(dirs) }
+            val snapshot = synchronized(dirs) { dirs.mapTo(ArrayList(dirs.size)) { it.copy() } }
             setupAdapter(snapshot)
         }
     }
@@ -1196,9 +1196,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         // (see getDirectories()) until the whole rescan below is done, then it's revealed
         // once, already fully sorted, instead of visibly reshuffling folder by folder.
         if (!isManualRefresh) {
+            val initialSnapshot = dirs.mapTo(ArrayList(dirs.size)) { it.copy() }
             runOnUiThread {
-                checkPlaceholderVisibility(dirs)
-                setupAdapter(dirs.clone() as ArrayList<Directory>)
+                checkPlaceholderVisibility(initialSnapshot)
+                setupAdapter(initialSnapshot)
             }
         }
 
@@ -1328,26 +1329,32 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                                     return@withPermit
                                 }
 
-                                directory.apply {
-                                    tmb = newDir.tmb
-                                    name = newDir.name
-                                    mediaCnt = newDir.mediaCnt
-                                    modified = newDir.modified
-                                    taken = newDir.taken
-                                    this@apply.size = newDir.size
-                                    types = newDir.types
-                                    sortValue = getDirectorySortingValue(curMedia, path, name, size, mediaCnt)
+                                val updatedDir = directory.copy(
+                                    tmb = newDir.tmb,
+                                    name = newDir.name,
+                                    mediaCnt = newDir.mediaCnt,
+                                    modified = newDir.modified,
+                                    taken = newDir.taken,
+                                    size = newDir.size,
+                                    types = newDir.types,
+                                    sortValue = getDirectorySortingValue(curMedia, newDir.path, newDir.name, newDir.size, newDir.mediaCnt)
+                                )
+                                synchronized(dirs) {
+                                    val idx = dirs.indexOfFirst { it.path == updatedDir.path }
+                                    if (idx != -1) {
+                                        dirs[idx] = updatedDir
+                                    }
                                 }
 
                                 requestThrottledDirsUpdate(dirs, suppress = isManualRefresh)
 
-                                updatedDirectories.add(directory)
-                                if (!directory.isRecycleBin() && !directory.areFavorites()) {
+                                updatedDirectories.add(updatedDir)
+                                if (!updatedDir.isRecycleBin() && !updatedDir.areFavorites()) {
                                     mediaToInsert.addAll(curMedia)
                                 }
 
-                                if (!directory.isRecycleBin()) {
-                                    getCachedMedia(directory.path, getVideosOnly, getImagesOnly) {
+                                if (!updatedDir.isRecycleBin()) {
+                                    getCachedMedia(updatedDir.path, getVideosOnly, getImagesOnly) {
                                         val mediaToDelete = ArrayList<Medium>()
                                         it.forEach {
                                             if (!curMedia.contains(it)) {
@@ -1626,7 +1633,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             dirs = sortedDirs,
             allDirs = mDirs,
             currentPathPrefix = mCurrentPathPrefix
-        ).clone() as ArrayList<Directory>
+        ).mapTo(ArrayList()) { it.copy() }
 
         if (currAdapter == null || forceRecreate) {
             mDirsIgnoringSearch = dirs

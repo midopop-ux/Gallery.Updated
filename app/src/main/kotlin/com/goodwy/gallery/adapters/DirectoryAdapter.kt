@@ -97,6 +97,7 @@ class DirectoryAdapter(
     private val fontSizeDir = config.fontSizeDir
 
     private val keyToPositionCache = mutableMapOf<Int, Int>()
+    private val pendingCoverRefreshPaths: MutableSet<String> = Collections.synchronizedSet(HashSet())
 
     init {
         setupDragListener(true)
@@ -237,6 +238,8 @@ class DirectoryAdapter(
         if (!activity.isDestroyed) {
             val dirThumbnail = bindItem(holder.itemView).dirThumbnail
             Glide.with(activity).clear(dirThumbnail)
+            dirThumbnail.tag = null
+            dirThumbnail.setImageDrawable(null)
             dirThumbnail.scaleType = if (cropThumbnails) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
         }
     }
@@ -827,7 +830,7 @@ class DirectoryAdapter(
     }
 
     fun updateDirs(newDirs: ArrayList<Directory>) {
-        val directories = newDirs.clone() as ArrayList<Directory>
+        val directories = newDirs.mapTo(ArrayList(newDirs.size)) { it.copy() }
         // hashCode() over the whole list and DiffUtil.calculateDiff() are both CPU work;
         // run them off the main thread and only touch adapter state once back on it, same
         // as MediaAdapter.updateMedia(). Cancel any in-flight update first so a fast-changing
@@ -838,6 +841,13 @@ class DirectoryAdapter(
             if (newHash != currentDirectoriesHash) {
                 currentDirectoriesHash = newHash
                 val oldDirs = dirs
+                val oldTmbByPath = oldDirs.associate { it.path to it.tmb }
+                directories.forEach { dir ->
+                    val prev = oldTmbByPath[dir.path]
+                    if (prev != null && prev != dir.tmb) {
+                        pendingCoverRefreshPaths.remove(dir.path)
+                    }
+                }
                 dirs = directories
                 fillLockedFolders()
                 val diffResult = withContext(Dispatchers.Default) {
@@ -848,7 +858,7 @@ class DirectoryAdapter(
                 prefetchDirectoryThumbnails()
             }
             keyToPositionCache.clear()
-            newDirs.forEachIndexed { index, item ->
+            directories.forEachIndexed { index, item ->
                 keyToPositionCache[item.path.hashCode()] = index
             }
         }
@@ -945,9 +955,12 @@ class DirectoryAdapter(
                     ImageView.ScaleType.FIT_CENTER
                 }
 
+                val coverPath = directory.tmb
+                val dirPath = directory.path
+                dirThumbnail.tag = coverPath
                 activity.loadImage(
                     type = thumbnailType,
-                    path = directory.tmb,
+                    path = coverPath,
                     target = dirThumbnail,
                     horizontalScroll = scrollHorizontally,
                     animateGifs = animateGifs,
@@ -958,8 +971,44 @@ class DirectoryAdapter(
                     loadHighPriority = isHighPriorityPosition(holder.bindingAdapterPosition),
                     thumbnailSize = getDirectoryThumbnailSize(dirThumbnail),
                     onError = {
-                        dirThumbnail.scaleType = ImageView.ScaleType.CENTER
-                        dirThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
+                        if (dirThumbnail.tag != coverPath) return@loadImage
+                        if (!directory.areFavorites() && !directory.isRecycleBin() &&
+                            !coverPath.startsWith("content://") && !activity.isPathOnOTG(coverPath)
+                        ) {
+                            ensureBackgroundThread {
+                                val exists = try {
+                                    coverPath.isNotEmpty() && File(coverPath).exists()
+                                } catch (_: Exception) {
+                                    true
+                                }
+                                if (!exists) {
+                                    val shouldRefresh = pendingCoverRefreshPaths.add(dirPath)
+                                    if (shouldRefresh && File(dirPath).exists()) {
+                                        activity.updateDirectoryPath(dirPath)
+                                    }
+                                    activity.runOnUiThread {
+                                        if (activity.isDestroyed || activity.isFinishing || dirThumbnail.tag != coverPath) {
+                                            return@runOnUiThread
+                                        }
+                                        dirThumbnail.setImageDrawable(null)
+                                        if (shouldRefresh) {
+                                            listener?.refreshItems()
+                                        }
+                                    }
+                                } else {
+                                    activity.runOnUiThread {
+                                        if (activity.isDestroyed || activity.isFinishing || dirThumbnail.tag != coverPath) {
+                                            return@runOnUiThread
+                                        }
+                                        dirThumbnail.scaleType = ImageView.ScaleType.CENTER
+                                        dirThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
+                                    }
+                                }
+                            }
+                        } else {
+                            dirThumbnail.scaleType = ImageView.ScaleType.CENTER
+                            dirThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
+                        }
                     }
                 )
             }

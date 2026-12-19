@@ -1286,9 +1286,19 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
             ensureBackgroundThread {
                 val useRecycleBin = config.useRecycleBin
+                val parentPaths = HashSet<String>()
                 filtered.forEach {
+                    val parent = it.path.getParentPath()
+                    if (parent.isNotEmpty()) {
+                        parentPaths.add(parent)
+                    }
                     if (it.path.startsWith(galleryRecycleBinPath) || !useRecycleBin) {
                         deleteDBPath(it.path)
+                    }
+                }
+                parentPaths.forEach { parentPath ->
+                    if (File(parentPath).exists()) {
+                        updateDirectoryPath(parentPath)
                     }
                 }
             }
