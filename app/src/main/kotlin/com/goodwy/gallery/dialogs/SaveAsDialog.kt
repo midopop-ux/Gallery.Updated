@@ -65,7 +65,7 @@ class SaveAsDialog(
                     showFAB = true,
                     canAddShowHiddenButton = true
                 ) {
-                    folderValue.setText(activity.humanizePath(it))
+                    folderValue.setText("${activity.humanizePath(it).trimEnd('/')}/")
                     realPath = it
                 }
             }

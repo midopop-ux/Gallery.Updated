@@ -11,6 +11,8 @@ import com.goodwy.gallery.extensions.ensureWriteAccess
 import com.goodwy.gallery.extensions.rescanPathsAndUpdateLastModified
 import com.goodwy.gallery.extensions.resizeImage
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 private const val DEFAULT_RESIZE_FACTOR = "75"
@@ -45,13 +47,13 @@ class ResizeMultipleImagesDialog(
                     val positiveButton = alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)
                     val negativeButton = alertDialog.getButton(AlertDialog.BUTTON_NEGATIVE)
                     positiveButton.setOnClickListener {
-                        val resizeFactorText = resizeFactorEditText.text?.toString()
-                        if (resizeFactorText.isNullOrEmpty() || resizeFactorText.toInt() !in 10..90) {
+                        val resizeFactorInt = resizeFactorEditText.text?.toString()?.toIntOrNull()
+                        if (resizeFactorInt == null || resizeFactorInt !in 10..90) {
                             activity.toast(R.string.resize_factor_error)
                             return@setOnClickListener
                         }
 
-                        val resizeFactor = resizeFactorText.toFloat().div(100)
+                        val resizeFactor = resizeFactorInt / 100f
 
                         alertDialog.setCanceledOnTouchOutside(false)
                         arrayOf(binding.resizeFactorInputLayout, positiveButton, negativeButton).forEach {
@@ -65,17 +67,48 @@ class ResizeMultipleImagesDialog(
     }
 
     private fun resizeImages(factor: Float) {
+        if (imagePaths.isEmpty() || imageSizes.size < imagePaths.size) {
+            dialog?.dismiss()
+            callback.invoke()
+            return
+        }
         progressView.show()
         with(activity) {
             val newSizes = imageSizes.map {
-                val width = (it.x * factor).roundToInt()
-                val height = (it.y * factor).roundToInt()
+                val width = (it.x * factor).roundToInt().coerceAtLeast(1)
+                val height = (it.y * factor).roundToInt().coerceAtLeast(1)
                 Point(width, height)
             }
 
             val parentPath = imagePaths.first().getParentPath()
-            val pathsToRescan = arrayListOf<String>()
-            val pathLastModifiedMap = mutableMapOf<String, Long>()
+            val pathsToRescan = Collections.synchronizedList(ArrayList<String>())
+            val pathLastModifiedMap = Collections.synchronizedMap(mutableMapOf<String, Long>())
+            val completedCount = AtomicInteger(0)
+            val totalCount = imagePaths.size
+
+            fun onOneFinished() {
+                val done = completedCount.incrementAndGet()
+                runOnUiThread {
+                    progressView.progress = done
+                }
+                if (done >= totalCount) {
+                    val rescanSnapshot = synchronized(pathsToRescan) { ArrayList(pathsToRescan) }
+                    val lastModSnapshot = synchronized(pathLastModifiedMap) { HashMap(pathLastModifiedMap) }
+                    val failureCount = totalCount - rescanSnapshot.size
+                    if (failureCount > 0) {
+                        toast(resources.getQuantityString(R.plurals.failed_to_resize_images, failureCount, failureCount))
+                    } else {
+                        toast(R.string.images_resized_successfully)
+                    }
+
+                    rescanPathsAndUpdateLastModified(rescanSnapshot, lastModSnapshot) {
+                        activity.runOnUiThread {
+                            dialog?.dismiss()
+                            callback.invoke()
+                        }
+                    }
+                }
+            }
 
             ensureWriteAccess(parentPath) {
                 ensureBackgroundThread {
@@ -85,33 +118,19 @@ class ResizeMultipleImagesDialog(
                         val lastModified = File(path).lastModified()
 
                         try {
-                            resizeImage(path, path, size) {
-                                if (it) {
+                            resizeImage(path, path, size) { success ->
+                                if (success) {
                                     pathsToRescan.add(path)
                                     pathLastModifiedMap[path] = lastModified
-                                    runOnUiThread {
-                                        progressView.progress = i + 1
-                                    }
                                 }
+                                onOneFinished()
                             }
                         } catch (e: OutOfMemoryError) {
                             toast(com.goodwy.commons.R.string.out_of_memory_error)
+                            onOneFinished()
                         } catch (e: Exception) {
                             showErrorToast(e)
-                        }
-                    }
-
-                    val failureCount = imagePaths.size - pathsToRescan.size
-                    if (failureCount > 0) {
-                        toast(resources.getQuantityString(R.plurals.failed_to_resize_images, failureCount, failureCount))
-                    } else {
-                        toast(R.string.images_resized_successfully)
-                    }
-
-                    rescanPathsAndUpdateLastModified(pathsToRescan, pathLastModifiedMap) {
-                        activity.runOnUiThread {
-                            dialog?.dismiss()
-                            callback.invoke()
+                            onOneFinished()
                         }
                     }
                 }

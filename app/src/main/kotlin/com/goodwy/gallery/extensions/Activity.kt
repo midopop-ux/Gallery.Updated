@@ -412,35 +412,38 @@ fun BaseSimpleActivity.movePathsInRecycleBin(paths: ArrayList<String>, callback:
 
         for (source in paths) {
             if (OTGPath.isNotEmpty() && source.startsWith(OTGPath)) {
-                var inputStream: InputStream? = null
-                var out: OutputStream? = null
                 try {
                     val destination = "$galleryRecycleBinPath/$source"
                     val fileDocument = getSomeDocumentFile(source)
-                    inputStream = applicationContext.contentResolver.openInputStream(fileDocument?.uri!!)
-                    out = getFileOutputStreamSync(destination, source.getMimeType())
-
-                    var copiedSize = 0L
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var bytes = inputStream!!.read(buffer)
-                    while (bytes >= 0) {
-                        out!!.write(buffer, 0, bytes)
-                        copiedSize += bytes
-                        bytes = inputStream.read(buffer)
+                    val docUri = fileDocument?.uri
+                    if (docUri == null) {
+                        showErrorToast(IllegalStateException("Unable to access document for $source"))
+                        callback?.invoke(false)
+                        return@ensureBackgroundThread
                     }
+                    val copiedSize = applicationContext.contentResolver.openInputStream(docUri)?.use { inStream ->
+                        getFileOutputStreamSync(destination, source.getMimeType())?.use { outStream ->
+                            var total = 0L
+                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            var bytes = inStream.read(buffer)
+                            while (bytes >= 0) {
+                                outStream.write(buffer, 0, bytes)
+                                total += bytes
+                                bytes = inStream.read(buffer)
+                            }
+                            outStream.flush()
+                            total
+                        }
+                    } ?: -1L
 
-                    out?.flush()
-
-                    if (fileDocument.getItemSize(true) == copiedSize && getDoesFilePathExist(destination)) {
+                    if (copiedSize >= 0L && fileDocument.getItemSize(true) == copiedSize && getDoesFilePathExist(destination)) {
                         mediaDB.updateDeleted("$RECYCLE_BIN$source", System.currentTimeMillis(), source)
                         pathsCnt--
                     }
                 } catch (e: Exception) {
                     showErrorToast(e)
+                    callback?.invoke(false)
                     return@ensureBackgroundThread
-                } finally {
-                    inputStream?.close()
-                    out?.close()
                 }
             } else {
                 val file = File(source)
@@ -457,6 +460,7 @@ fun BaseSimpleActivity.movePathsInRecycleBin(paths: ArrayList<String>, callback:
                     }
                 } catch (e: Exception) {
                     showErrorToast(e)
+                    callback?.invoke(false)
                     return@ensureBackgroundThread
                 }
             }
@@ -504,36 +508,33 @@ fun BaseSimpleActivity.restoreRecycleBinPaths(paths: ArrayList<String>, callback
                 destination = newFile.path
             }
 
-            var inputStream: InputStream? = null
-            var out: OutputStream? = null
             try {
-                out = getFileOutputStreamSync(destination, source.getMimeType())
-                inputStream = getFileInputStreamSync(source)
+                val copiedSize = getFileOutputStreamSync(destination, source.getMimeType())?.use { outStream ->
+                    getFileInputStreamSync(source)?.use { inStream ->
+                        var total = 0L
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var bytes = inStream.read(buffer)
+                        while (bytes >= 0) {
+                            outStream.write(buffer, 0, bytes)
+                            total += bytes
+                            bytes = inStream.read(buffer)
+                        }
+                        outStream.flush()
+                        total
+                    }
+                } ?: -1L
 
-                var copiedSize = 0L
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var bytes = inputStream!!.read(buffer)
-                while (bytes >= 0) {
-                    out!!.write(buffer, 0, bytes)
-                    copiedSize += bytes
-                    bytes = inputStream.read(buffer)
-                }
-
-                out?.flush()
-
-                if (File(source).length() == copiedSize) {
+                if (copiedSize >= 0L && File(source).length() == copiedSize) {
                     mediaDB.updateDeleted(destination.removePrefix(galleryRecycleBinPath), 0, "$RECYCLE_BIN${source.removePrefix(galleryRecycleBinPath)}")
                 }
-                newPaths.add(destination)
-
-                if (config.keepLastModified && lastModified != 0L) {
-                    File(destination).setLastModified(lastModified)
+                if (copiedSize >= 0L) {
+                    newPaths.add(destination)
+                    if (config.keepLastModified && lastModified != 0L) {
+                        File(destination).setLastModified(lastModified)
+                    }
                 }
             } catch (e: Exception) {
                 showErrorToast(e)
-            } finally {
-                inputStream?.close()
-                out?.close()
             }
         }
 
@@ -1129,7 +1130,11 @@ fun BaseSimpleActivity.launchResizeImageDialog(path: String, callback: (() -> Un
 
 fun BaseSimpleActivity.resizeImage(oldPath: String, newPath: String, size: Point, callback: (success: Boolean) -> Unit) {
     val oldFile = File(oldPath)
-    val oldExif = contentResolver.openInputStream(Uri.fromFile(oldFile))?.use { ExifInterface(it) }
+    val oldExif = try {
+        contentResolver.openInputStream(Uri.fromFile(oldFile))?.use { ExifInterface(it) }
+    } catch (_: Exception) {
+        null
+    }
 
     var srcBytes = -1L
     var srcPixels = -1L
@@ -1142,7 +1147,24 @@ fun BaseSimpleActivity.resizeImage(oldPath: String, newPath: String, size: Point
         }
     }
 
-    val newBitmap = Glide.with(applicationContext).asBitmap().load(oldPath).submit(size.x, size.y).get()
+    val targetW = size.x.coerceAtLeast(1)
+    val targetH = size.y.coerceAtLeast(1)
+    val decodeOptions = RequestOptions()
+        .format(DecodeFormat.PREFER_ARGB_8888)
+        .skipMemoryCache(true)
+        .diskCacheStrategy(DiskCacheStrategy.NONE)
+
+    val loadedBitmap = Glide.with(applicationContext)
+        .asBitmap()
+        .load(oldPath)
+        .apply(decodeOptions)
+        .submit(targetW, targetH)
+        .get()
+    val newBitmap = if (loadedBitmap.width != targetW || loadedBitmap.height != targetH) {
+        Bitmap.createScaledBitmap(loadedBitmap, targetW, targetH, true)
+    } else {
+        loadedBitmap
+    }
 
     val newFile = File(newPath)
     val newFileDirItem = FileDirItem(newPath, newPath.getFilenameFromPath())
@@ -1153,15 +1175,15 @@ fun BaseSimpleActivity.resizeImage(oldPath: String, newPath: String, size: Point
                 out.use { stream ->
                     val format = newFile.absolutePath.getModernCompressionFormat()
                     val quality = getOptimalPhotoCompressionQuality(format, srcBytes, srcPixels)
-                    newBitmap.compress(format, quality, stream)
+                    writeSuccess = newBitmap.compress(format, quality, stream)
                     stream.flush()
-                    writeSuccess = true
                 }
                 if (writeSuccess && oldExif != null) {
                     val newExif = ExifInterface(newFile.absolutePath)
                     oldExif.copyNonDimensionAttributesTo(newExif)
                 }
             } catch (ignored: Exception) {
+                writeSuccess = false
             }
             callback(writeSuccess)
         } else {

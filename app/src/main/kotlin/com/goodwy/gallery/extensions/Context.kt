@@ -262,8 +262,10 @@ fun Context.getSortedDirectories(source: ArrayList<Directory>): ArrayList<Direct
 
         var result = when {
             sorting and SORT_BY_NAME != 0 || sorting and SORT_BY_PATH != 0 -> {
-                val key1 = nameOrPathKeys!!.getValue(o1)
-                val key2 = nameOrPathKeys.getValue(o2)
+                val key1 = nameOrPathKeys?.get(o1)
+                    ?: if (sorting and SORT_BY_NAME != 0) o1.name.normalizeString().lowercase(Locale.getDefault()) else o1.path.lowercase(Locale.getDefault())
+                val key2 = nameOrPathKeys?.get(o2)
+                    ?: if (sorting and SORT_BY_NAME != 0) o2.name.normalizeString().lowercase(Locale.getDefault()) else o2.path.lowercase(Locale.getDefault())
                 alphanumericComparator?.compare(key1, key2) ?: key1.compareTo(key2)
             }
 

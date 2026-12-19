@@ -45,7 +45,7 @@ class NewPhotoFetcher : JobService() {
     }
 
     fun isScheduled(context: Context): Boolean {
-        val jobScheduler = context.getSystemService(JobScheduler::class.java)
+        val jobScheduler = context.getSystemService(JobScheduler::class.java) ?: return false
         val jobs = jobScheduler.allPendingJobs
         return jobs.any { it.id == PHOTO_VIDEO_CONTENT_JOB }
     }
@@ -66,19 +66,15 @@ class NewPhotoFetcher : JobService() {
                     }
 
                     if (ids.isNotEmpty()) {
-                        val selection = StringBuilder()
-                        for (id in ids) {
-                            if (selection.isNotEmpty()) {
-                                selection.append(" OR ")
-                            }
-                            selection.append("${Images.ImageColumns._ID} = '$id'")
-                        }
+                        val placeholders = ids.joinToString(",") { "?" }
+                        val selection = "${Images.ImageColumns._ID} IN ($placeholders)"
+                        val selectionArgs = ids.toTypedArray()
 
                         val projection = arrayOf(Images.ImageColumns.DATA)
                         val uris = arrayListOf(Images.Media.EXTERNAL_CONTENT_URI, Video.Media.EXTERNAL_CONTENT_URI)
                         uris.forEach { mediaUri ->
                             try {
-                                contentResolver.query(mediaUri, projection, selection.toString(), null, null)?.use { cursor ->
+                                contentResolver.query(mediaUri, projection, selection, selectionArgs, null)?.use { cursor ->
                                     while (cursor.moveToNext()) {
                                         val path = cursor.getStringValue(Images.ImageColumns.DATA)
                                         if (path.isNotEmpty()) {
