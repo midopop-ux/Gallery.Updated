@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -973,15 +974,28 @@ class VideoEditorActivity : SimpleActivity() {
             val editedMediaItem = editedBuilder.build()
 
             val outputFile = File(outputPath)
-            if (outputFile.exists()) {
-                outputFile.delete()
+            val tempOutputFile = File(outputFile.parentFile, ".${outputFile.nameWithoutExtension}_${System.currentTimeMillis()}.tmp.mp4")
+            if (tempOutputFile.exists()) {
+                tempOutputFile.delete()
+            }
+
+            val preferredMime = sourceVideoMimeType
+            val needsH264Fallback = preferredMime == MimeTypes.VIDEO_H265 &&
+                !hasCapableVideoEncoder(MimeTypes.VIDEO_H265, cropW, cropH)
+            val effectiveMime = when {
+                needsH264Fallback -> MimeTypes.VIDEO_H264
+                preferredMime == MimeTypes.VIDEO_H265 || preferredMime == MimeTypes.VIDEO_H264 -> preferredMime
+                else -> null
             }
 
             val speedScale = speed.toDouble().pow(0.4).coerceIn(0.75, 1.35)
+            val codecMultiplier = if (needsH264Fallback) 1.40 else 1.0
             val targetBitrate = if (sourceVideoBitrate > 0) {
-                val rawTarget = (sourceVideoBitrate.toDouble() * areaRatio.pow(0.8) * speedScale * 1.08).roundToInt()
+                val baseHeadroom = if (sourceVideoBitrate < 4_000_000) 1.15 else 1.08
+                val rawTarget = (sourceVideoBitrate.toDouble() * areaRatio.pow(0.8) * speedScale * baseHeadroom * codecMultiplier).roundToInt()
                 val minAllowed = min(sourceVideoBitrate, 300_000)
-                val maxAllowed = min((sourceVideoBitrate * 1.15).roundToInt(), 50_000_000)
+                val speedMaxFactor = if (speed > 1.01f) (1.15 * speedScale).coerceAtMost(1.60) else 1.15
+                val maxAllowed = min((sourceVideoBitrate * speedMaxFactor * codecMultiplier).roundToInt(), 50_000_000)
                 rawTarget.coerceIn(minAllowed, maxAllowed)
             } else {
                 val pixels = max(1L, cropW.toLong() * cropH.toLong())
@@ -1007,7 +1021,28 @@ class VideoEditorActivity : SimpleActivity() {
                 .setMuxerFactory(muxerFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        mainHandler.post { onComplete(true) }
+                        ensureBackgroundThread {
+                            val committed = try {
+                                if (tempOutputFile.exists() && tempOutputFile.length() > 0L) {
+                                    if (outputFile.exists()) {
+                                        outputFile.delete()
+                                    }
+                                    if (!tempOutputFile.renameTo(outputFile)) {
+                                        tempOutputFile.copyTo(outputFile, overwrite = true)
+                                        tempOutputFile.delete()
+                                    }
+                                    outputFile.exists() && outputFile.length() > 0L
+                                } else {
+                                    false
+                                }
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (!committed) {
+                                try { tempOutputFile.delete() } catch (_: Exception) {}
+                            }
+                            mainHandler.post { onComplete(committed) }
+                        }
                     }
 
                     override fun onError(
@@ -1015,21 +1050,23 @@ class VideoEditorActivity : SimpleActivity() {
                         exportResult: ExportResult,
                         exportException: ExportException
                     ) {
+                        try { tempOutputFile.delete() } catch (_: Exception) {}
                         exportException.printStackTrace()
                         mainHandler.post { onComplete(false) }
                     }
                 })
 
-            if (sourceVideoMimeType == MimeTypes.VIDEO_H265 || sourceVideoMimeType == MimeTypes.VIDEO_H264) {
-                transformerBuilder.setVideoMimeType(sourceVideoMimeType!!)
+            if (effectiveMime != null) {
+                transformerBuilder.setVideoMimeType(effectiveMime)
             }
 
             val transformer = transformerBuilder.build()
 
             mainHandler.post {
                 try {
-                    transformer.start(editedMediaItem, outputPath)
+                    transformer.start(editedMediaItem, tempOutputFile.absolutePath)
                 } catch (e: Exception) {
+                    try { tempOutputFile.delete() } catch (_: Exception) {}
                     e.printStackTrace()
                     onComplete(false)
                 }
@@ -1037,6 +1074,24 @@ class VideoEditorActivity : SimpleActivity() {
         } catch (e: Exception) {
             e.printStackTrace()
             onComplete(false)
+        }
+    }
+
+    private fun hasCapableVideoEncoder(mime: String, width: Int, height: Int): Boolean {
+        return try {
+            val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            codecList.codecInfos.any { info ->
+                if (!info.isEncoder) return@any false
+                if (info.supportedTypes.none { it.equals(mime, ignoreCase = true) }) return@any false
+                val caps = try {
+                    info.getCapabilitiesForType(mime).videoCapabilities
+                } catch (_: Exception) {
+                    null
+                }
+                caps != null && (width <= 0 || height <= 0 || caps.isSizeSupported(width, height))
+            }
+        } catch (_: Exception) {
+            true
         }
     }
 
