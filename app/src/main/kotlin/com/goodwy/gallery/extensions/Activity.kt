@@ -949,20 +949,31 @@ fun BaseSimpleActivity.saveRotatedImageToFile(oldPath: String, newPath: String, 
 
             val oldLastModified = File(oldPath).lastModified()
             if (oldPath.isJpg()) {
+                it.close()
                 copyFile(oldPath, tmpPath)
                 saveExifRotation(ExifInterface(tmpPath), newDegrees)
             } else {
-                val inputstream = getFileInputStreamSync(oldPath)
-                val bitmap = BitmapFactory.decodeStream(inputstream)
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val bitmap = getFileInputStreamSync(oldPath)?.use { inputStream ->
+                    BitmapFactory.decodeStream(inputStream, null, decodeOptions)
+                }
+                if (bitmap == null) {
+                    it.close()
+                    if (showToasts) {
+                        toast(com.goodwy.commons.R.string.unknown_error_occurred)
+                    }
+                    return@getFileOutputStream
+                }
                 saveFile(tmpPath, bitmap, it as FileOutputStream, newDegrees)
+                it.flush()
+                it.close()
             }
 
             copyFile(tmpPath, newPath)
             rescanPaths(arrayListOf(newPath))
             fileRotatedSuccessfully(newPath, oldLastModified)
-
-            it.flush()
-            it.close()
             callback.invoke()
         }
     } catch (e: OutOfMemoryError) {

@@ -540,6 +540,7 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         refreshMenuItems()
 
         val options = RequestOptions()
+            .format(DecodeFormat.PREFER_ARGB_8888)
             .skipMemoryCache(true)
             .diskCacheStrategy(DiskCacheStrategy.NONE)
 
@@ -902,21 +903,27 @@ class EditActivity : BaseCropActivity(), CanvasListener {
         }
 
         if (isCollageMode) {
-            val base = Bitmap.createBitmap(1440, 1920, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(base)
             val bgPhoto = collageBgPhotoBitmap
             if (bgPhoto != null && !bgPhoto.isRecycled) {
-                val scaled = Bitmap.createScaledBitmap(bgPhoto, 1440, 1920, true)
-                canvas.drawBitmap(scaled, 0f, 0f, null)
-            } else if (collageBgColor != Color.TRANSPARENT) {
+                return bgPhoto.copy(Bitmap.Config.ARGB_8888, true)
+            }
+            val base = Bitmap.createBitmap(1440, 1920, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(base)
+            if (collageBgColor != Color.TRANSPARENT) {
                 canvas.drawColor(collageBgColor)
             }
             return base
         }
 
+        val decodeOptions = RequestOptions()
+            .format(DecodeFormat.PREFER_ARGB_8888)
+            .skipMemoryCache(true)
+            .diskCacheStrategy(DiskCacheStrategy.NONE)
+
         return Glide.with(applicationContext)
             .asBitmap()
             .load(uri)
+            .apply(decodeOptions)
             .submit(Target.SIZE_ORIGINAL, Target.SIZE_ORIGINAL)
             .get()
     }
@@ -2030,15 +2037,23 @@ class EditActivity : BaseCropActivity(), CanvasListener {
             }
         }
 
-        out.use {
+        val compressed = out.use {
             val format = file.absolutePath.getModernCompressionFormat()
             val quality = getEditSaveQuality(format)
-            if (resizeWidth > 0 && resizeHeight > 0) {
+            if (resizeWidth > 0 && resizeHeight > 0 && (resizeWidth != bitmap.width || resizeHeight != bitmap.height)) {
                 val resized = bitmap.scale(resizeWidth, resizeHeight, true)
-                resized.compress(format, quality, out)
+                resized.compress(format, quality, it)
             } else {
-                bitmap.compress(format, quality, out)
+                bitmap.compress(format, quality, it)
             }
+        }
+        if (!compressed) {
+            runOnUiThread {
+                try {
+                    toast(R.string.image_editing_failed)
+                } catch (_: Exception) {}
+            }
+            return
         }
 
         writeExif(oldExif, file.toUri())
@@ -2119,10 +2134,18 @@ class EditActivity : BaseCropActivity(), CanvasListener {
                 } else {
                     bitmap
                 }
-                bitmapToSave.compress(format, quality, out)
+                val compressed = bitmapToSave.compress(format, quality, out)
                 out.flush()
                 out.close()
                 out = null
+                if (!compressed) {
+                    runOnUiThread {
+                        try {
+                            toast(R.string.image_editing_failed)
+                        } catch (_: Exception) {}
+                    }
+                    return@ensureBackgroundThread
+                }
                 writeExif(oldExif, uri)
 
                 val realPath = getPathFromUri(uri)
