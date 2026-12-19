@@ -89,7 +89,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     private val binding by viewBinding(ActivityMediaBinding::inflate)
 
-    private val pendingDeletedPaths = HashSet<String>()
+    private val pendingDeletedPaths: MutableSet<String> =
+        java.util.Collections.synchronizedSet(HashSet<String>())
 
     companion object {
         var mMedia = ArrayList<ThumbnailItem>()
@@ -1163,18 +1164,20 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean) {
         mIsGettingMedia = false
         if (!isFromCache) checkLastMediaChanged()
-        val filteredMedia = if (pendingDeletedPaths.isNotEmpty()) {
-            if (!isFromCache) {
-                val presentPaths = media.filterIsInstance<Medium>().mapTo(HashSet()) { it.path }
-                pendingDeletedPaths.retainAll(presentPaths)
-            }
+        val filteredMedia = synchronized(pendingDeletedPaths) {
             if (pendingDeletedPaths.isNotEmpty()) {
-                MediaAdapter.pruneDeletedMedia(media, pendingDeletedPaths).first
+                if (!isFromCache) {
+                    val presentPaths = media.filterIsInstance<Medium>().mapTo(HashSet()) { it.path }
+                    pendingDeletedPaths.retainAll(presentPaths)
+                }
+                if (pendingDeletedPaths.isNotEmpty()) {
+                    MediaAdapter.pruneDeletedMedia(media, HashSet(pendingDeletedPaths)).first
+                } else {
+                    media
+                }
             } else {
                 media
             }
-        } else {
-            media
         }
         mMedia = filteredMedia
 
@@ -1276,6 +1279,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                             adapter.updateMedia(mMedia)
                         }
                     }
+                } else {
+                    searchQueryChanged(mLastSearchedText)
                 }
             }
 

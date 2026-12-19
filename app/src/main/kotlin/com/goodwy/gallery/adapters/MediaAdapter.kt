@@ -1250,6 +1250,7 @@ class MediaAdapter(
         val (updatedMedia, removedPositions) = pruneDeletedMedia(media, hashSetOf(missingPath))
         if (removedPositions.isEmpty()) return
         val changedSectionPositions = findChangedSectionPositions(media, removedPositions)
+        selectionKeyByPath[missingPath]?.let { selectedKeys.remove(it) }
         media.clear()
         media.addAll(updatedMedia)
         rebuildPositionCaches()
@@ -1257,5 +1258,12 @@ class MediaAdapter(
         notifyChangedSections(changedSectionPositions, removedPositions)
         listener?.updateMediaGridDecoration(media)
         currentMediaHash = media.hashCode()
+        if (actMode != null) {
+            if (selectedKeys.isEmpty()) {
+                finishActMode()
+            } else {
+                updateTitle()
+            }
+        }
     }
 }

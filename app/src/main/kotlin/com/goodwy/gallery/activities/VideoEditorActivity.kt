@@ -259,6 +259,7 @@ class VideoEditorActivity : SimpleActivity() {
     }
 
     private fun restoreEditSnapshot(snapshot: VideoEditSnapshot) {
+        val trimChanged = startCutMs != snapshot.startCutMs || endCutMs != snapshot.endCutMs
         isRestoringHistory = true
         try {
             startCutMs = snapshot.startCutMs
@@ -281,7 +282,9 @@ class VideoEditorActivity : SimpleActivity() {
             binding.btnToggleMute.setImageResource(
                 if (isMuted) R.drawable.ic_vector_no_sound else R.drawable.ic_volume_up_vector
             )
-            exoPlayer?.seekTo(startCutMs)
+            if (trimChanged) {
+                exoPlayer?.seekTo(startCutMs)
+            }
         } finally {
             isRestoringHistory = false
         }
