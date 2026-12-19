@@ -903,17 +903,35 @@ object MenuCustomizer {
             headerActions.bringToFront()
             adapter.isEditMode = isEditMode
             adapter.notifyDataSetChanged()
+            if (!isEditMode) {
+                recyclerView.scrollToPosition(0)
+            }
 
-            rootView.measure(
-                View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            )
-            val measuredH = rootView.measuredHeight.coerceAtMost(maxListHeight)
-            val lp = recyclerView.layoutParams
-            lp.height = if (rootView.measuredHeight > maxListHeight) maxListHeight else ViewGroup.LayoutParams.WRAP_CONTENT
-            recyclerView.layoutParams = lp
-            if (popupWindow.isShowing) {
-                popupWindow.update(anchorView, 0, (2f * density).toInt(), popupWidth, measuredH.coerceAtLeast(rootView.minimumHeight))
+            fun updatePopupHeight() {
+                val lp = recyclerView.layoutParams
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                recyclerView.layoutParams = lp
+
+                rootView.measure(
+                    View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(maxListHeight, View.MeasureSpec.AT_MOST)
+                )
+                val targetH = rootView.measuredHeight.coerceIn(rootView.minimumHeight, maxListHeight)
+                val finalLp = recyclerView.layoutParams
+                finalLp.height = if (rootView.measuredHeight >= maxListHeight) maxListHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+                recyclerView.layoutParams = finalLp
+                if (popupWindow.isShowing) {
+                    popupWindow.update(anchorView, 0, (2f * density).toInt(), popupWidth, targetH)
+                } else {
+                    popupWindow.height = targetH
+                }
+            }
+
+            updatePopupHeight()
+            recyclerView.post {
+                if (popupWindow.isShowing && !activity.isFinishing && !activity.isDestroyed) {
+                    updatePopupHeight()
+                }
             }
         }
 
