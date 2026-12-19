@@ -89,6 +89,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     private val binding by viewBinding(ActivityMediaBinding::inflate)
 
+    private val pendingDeletedPaths = HashSet<String>()
+
     companion object {
         var mMedia = ArrayList<ThumbnailItem>()
     }
@@ -104,7 +106,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mAllowPickingMultiple = getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         }
 
-        binding.mediaRefreshLayout.setOnRefreshListener { getMedia() }
+        binding.mediaRefreshLayout.setOnRefreshListener {
+            pendingDeletedPaths.clear()
+            getMedia()
+        }
         try {
             mPath = intent.getStringExtra(DIRECTORY) ?: ""
         } catch (e: Exception) {
@@ -1158,22 +1163,35 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean) {
         mIsGettingMedia = false
         if (!isFromCache) checkLastMediaChanged()
-        mMedia = media
+        val filteredMedia = if (pendingDeletedPaths.isNotEmpty()) {
+            if (!isFromCache) {
+                val presentPaths = media.filterIsInstance<Medium>().mapTo(HashSet()) { it.path }
+                pendingDeletedPaths.retainAll(presentPaths)
+            }
+            if (pendingDeletedPaths.isNotEmpty()) {
+                MediaAdapter.pruneDeletedMedia(media, pendingDeletedPaths).first
+            } else {
+                media
+            }
+        } else {
+            media
+        }
+        mMedia = filteredMedia
 
         runOnUiThread {
             binding.loadingIndicator.hide()
             binding.mediaRefreshLayout.isRefreshing = false
-            binding.mediaEmptyTextPlaceholder.beVisibleIf(media.isEmpty() && !isFromCache)
-            binding.mediaEmptyTextPlaceholder2.beVisibleIf(media.isEmpty() && !isFromCache)
+            binding.mediaEmptyTextPlaceholder.beVisibleIf(filteredMedia.isEmpty() && !isFromCache)
+            binding.mediaEmptyTextPlaceholder2.beVisibleIf(filteredMedia.isEmpty() && !isFromCache)
 
             if (binding.mediaEmptyTextPlaceholder.isVisible()) {
                 binding.mediaEmptyTextPlaceholder.text = getString(R.string.no_media_with_filters)
             }
             binding.mediaFastscroller.beVisibleIf(binding.mediaEmptyTextPlaceholder.isGone())
             setupAdapter()
-            if (!mHasRestoredScrollPosition && media.isNotEmpty() && LastFolderSession.path == mPath) {
+            if (!mHasRestoredScrollPosition && filteredMedia.isNotEmpty() && LastFolderSession.path == mPath) {
                 mHasRestoredScrollPosition = true
-                val position = LastFolderSession.scrollPosition.coerceIn(0, media.lastIndex)
+                val position = LastFolderSession.scrollPosition.coerceIn(0, filteredMedia.lastIndex)
                 binding.mediaGrid.scrollToPosition(position)
             }
         }
@@ -1200,6 +1218,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             return
         }
 
+        val deletingPaths = filtered.map { it.path }
+        pendingDeletedPaths.addAll(deletingPaths)
+        mMedia = MediaAdapter.pruneDeletedMedia(mMedia, deletingPaths.toHashSet()).first
+
         if (
             config.useRecycleBin
             && !skipRecycleBin
@@ -1212,10 +1234,11 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             )
             toast(movingItems)
 
-            movePathsInRecycleBin(filtered.map { it.path } as ArrayList<String>) {
+            movePathsInRecycleBin(deletingPaths as ArrayList<String>) {
                 if (it) {
                     deleteFilteredFiles(filtered)
                 } else {
+                    pendingDeletedPaths.removeAll(deletingPaths.toSet())
                     toast(com.goodwy.commons.R.string.unknown_error_occurred)
                     runOnUiThread { refreshItems() }
                 }
@@ -1236,15 +1259,25 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun deleteFilteredFiles(filtered: ArrayList<FileDirItem>) {
+        val deletedPaths = filtered.mapTo(HashSet()) { it.path }
         deleteFiles(filtered) {
             if (!it) {
+                pendingDeletedPaths.removeAll(deletedPaths)
                 toast(com.goodwy.commons.R.string.unknown_error_occurred)
                 runOnUiThread { refreshItems() }
                 return@deleteFiles
             }
 
-            val deletedPaths = filtered.mapTo(HashSet()) { it.path }
             mMedia = MediaAdapter.pruneDeletedMedia(mMedia, deletedPaths).first
+            runOnUiThread {
+                if (mLastSearchedText.isEmpty()) {
+                    getMediaAdapter()?.let { adapter ->
+                        if (adapter.media.size != mMedia.size) {
+                            adapter.updateMedia(mMedia)
+                        }
+                    }
+                }
+            }
 
             ensureBackgroundThread {
                 val useRecycleBin = config.useRecycleBin

@@ -267,6 +267,8 @@ class MediaAdapter(
             val tmb = holder.itemView.findViewById<ImageView>(R.id.medium_thumbnail)
             if (tmb != null) {
                 Glide.with(activity).clear(tmb)
+                tmb.tag = null
+                tmb.setImageDrawable(null)
                 tmb.scaleType = if (cropThumbnails) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
             }
         }
@@ -705,15 +707,18 @@ class MediaAdapter(
                 }
 
                 updateMediaJob?.cancel()
+                clearPrefetchRequests()
                 val (updatedMedia, removedPositions) = pruneDeletedMedia(media, removePaths)
+                val changedSectionPositions = findChangedSectionPositions(media, removedPositions)
                 media.clear()
                 media.addAll(updatedMedia)
                 rebuildPositionCaches()
 
-                listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
-                listener?.updateMediaGridDecoration(media)
                 removeSelectedItems(removedPositions)
+                notifyChangedSections(changedSectionPositions, removedPositions)
+                listener?.updateMediaGridDecoration(media)
                 currentMediaHash = media.hashCode()
+                listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
             }
         }
     }
@@ -942,6 +947,7 @@ class MediaAdapter(
                 ImageView.ScaleType.FIT_CENTER
             }
 
+            mediumThumbnail.tag = path
             activity.loadImage(
                 type = medium.type,
                 path = path,
@@ -955,8 +961,32 @@ class MediaAdapter(
                 skipMemoryCacheAtPaths = rotatedImagePaths,
                 thumbnailSize = cachedThumbnailSize,
                 onError = {
-                    mediumThumbnail.scaleType = ImageView.ScaleType.CENTER
-                    mediumThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
+                    if (mediumThumbnail.tag != path) return@loadImage
+                    val rawPath = medium.path
+                    if (!rawPath.startsWith("content://") && !activity.isPathOnOTG(rawPath)) {
+                        ensureBackgroundThread {
+                            val exists = try {
+                                File(rawPath).exists()
+                            } catch (_: Exception) {
+                                true
+                            }
+                            activity.runOnUiThread {
+                                if (activity.isDestroyed || activity.isFinishing || mediumThumbnail.tag != path) {
+                                    return@runOnUiThread
+                                }
+                                if (!exists) {
+                                    mediumThumbnail.setImageDrawable(null)
+                                    removeMissingPath(rawPath)
+                                } else {
+                                    mediumThumbnail.scaleType = ImageView.ScaleType.CENTER
+                                    mediumThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
+                                }
+                            }
+                        }
+                    } else {
+                        mediumThumbnail.scaleType = ImageView.ScaleType.CENTER
+                        mediumThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
+                    }
                 }
             )
 
@@ -1174,5 +1204,58 @@ class MediaAdapter(
 
     fun finishActionMode() {
         finishActMode()
+    }
+
+    private fun findChangedSectionPositions(
+        items: List<ThumbnailItem>,
+        removedPositions: List<Int>
+    ): ArrayList<Int> {
+        val removedSet = removedPositions.toHashSet()
+        val changedSectionPositions = ArrayList<Int>()
+        var idx = 0
+        while (idx < items.size) {
+            val item = items[idx]
+            if (item is ThumbnailSection && idx !in removedSet) {
+                var j = idx + 1
+                var lostChild = false
+                while (j < items.size && items[j] is Medium) {
+                    if (j in removedSet) lostChild = true
+                    j++
+                }
+                if (lostChild) changedSectionPositions.add(idx)
+                idx = j
+            } else {
+                idx++
+            }
+        }
+        return changedSectionPositions
+    }
+
+    private fun notifyChangedSections(
+        changedSectionPositions: List<Int>,
+        removedPositions: List<Int>
+    ) {
+        changedSectionPositions.forEach { oldSectionPos ->
+            val removedBefore = removedPositions.count { it < oldSectionPos }
+            val newPos = oldSectionPos - removedBefore
+            if (newPos in media.indices) {
+                notifyItemChanged(newPos)
+            }
+        }
+    }
+
+    private fun removeMissingPath(missingPath: String) {
+        if (media.none { (it as? Medium)?.path == missingPath }) return
+        updateMediaJob?.cancel()
+        val (updatedMedia, removedPositions) = pruneDeletedMedia(media, hashSetOf(missingPath))
+        if (removedPositions.isEmpty()) return
+        val changedSectionPositions = findChangedSectionPositions(media, removedPositions)
+        media.clear()
+        media.addAll(updatedMedia)
+        rebuildPositionCaches()
+        removedPositions.sortedDescending().forEach { notifyItemRemoved(it) }
+        notifyChangedSections(changedSectionPositions, removedPositions)
+        listener?.updateMediaGridDecoration(media)
+        currentMediaHash = media.hashCode()
     }
 }
