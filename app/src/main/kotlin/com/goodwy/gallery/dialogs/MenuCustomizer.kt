@@ -56,8 +56,93 @@ object MenuCustomizer {
     const val PREF_HIDDEN_PREFIX = "menu_customizer_hidden_"
 
     private val defaultOrderByTag = HashMap<String, List<String>>()
+    private val xmlShowAsActionCache = HashMap<String, Map<String, Int>>()
     private val hookedActionMenuViews = WeakHashMap<ViewGroup, Boolean>()
     private var activePopupRef: WeakReference<PopupWindow>? = null
+
+    private fun getMenuResId(menuTag: String): Int? = when (menuTag) {
+        "main" -> R.menu.menu_main
+        "media" -> R.menu.menu_media
+        "viewpager" -> R.menu.menu_viewpager
+        "video_player" -> R.menu.menu_video_player
+        "photo_video" -> R.menu.photo_video_menu
+        "cab_media" -> R.menu.cab_media
+        "cab_directories" -> R.menu.cab_directories
+        else -> null
+    }
+
+    private fun getXmlShowAsActionMap(activity: Activity, menuTag: String): Map<String, Int> {
+        xmlShowAsActionCache[menuTag]?.let { return it }
+        val resId = getMenuResId(menuTag) ?: return emptyMap()
+        val map = HashMap<String, Int>()
+        val parser = try {
+            activity.resources.getXml(resId)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyMap()
+
+        try {
+            var event = parser.eventType
+            while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "item") {
+                    var idRes = 0
+                    var appFlags: Int? = null
+                    var androidFlags: Int? = null
+                    for (i in 0 until parser.attributeCount) {
+                        when (parser.getAttributeName(i)) {
+                            "id" -> idRes = parser.getAttributeResourceValue(i, 0)
+                            "showAsAction" -> {
+                                val rawVal = parser.getAttributeIntValue(i, -1)
+                                val parsed = if (rawVal >= 0) {
+                                    rawVal
+                                } else {
+                                    parseShowAsActionText(parser.getAttributeValue(i))
+                                }
+                                val ns = parser.getAttributeNamespace(i) ?: ""
+                                if (ns.contains("res-auto")) {
+                                    appFlags = parsed
+                                } else {
+                                    androidFlags = parsed
+                                }
+                            }
+                        }
+                    }
+                    if (idRes != 0) {
+                        val key = getItemKey(activity, idRes)
+                        val flags = appFlags ?: androidFlags ?: MenuItem.SHOW_AS_ACTION_NEVER
+                        map[key] = flags
+                    }
+                }
+                event = parser.next()
+            }
+        } catch (_: Exception) {
+        } finally {
+            parser.close()
+        }
+        if (map.isNotEmpty()) {
+            xmlShowAsActionCache[menuTag] = map
+        }
+        return map
+    }
+
+    private fun parseShowAsActionText(raw: String?): Int {
+        if (raw.isNullOrBlank()) return MenuItem.SHOW_AS_ACTION_NEVER
+        var flags = 0
+        raw.split('|').forEach { token ->
+            when (token.trim()) {
+                "always" -> flags = flags or MenuItem.SHOW_AS_ACTION_ALWAYS
+                "ifRoom" -> flags = flags or MenuItem.SHOW_AS_ACTION_IF_ROOM
+                "withText" -> flags = flags or MenuItem.SHOW_AS_ACTION_WITH_TEXT
+                "collapseActionView" -> flags = flags or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW
+            }
+        }
+        return flags
+    }
+
+    private fun isAlwaysActionBarItem(activity: Activity, menuTag: String, itemId: Int): Boolean {
+        val flags = getXmlShowAsActionMap(activity, menuTag)[getItemKey(activity, itemId)] ?: return false
+        return (flags and MenuItem.SHOW_AS_ACTION_ALWAYS) != 0
+    }
 
     private fun getPrefKey(menuTag: String) = "$PREF_ORDER_PREFIX$menuTag"
     private fun getHiddenKey(menuTag: String) = "$PREF_HIDDEN_PREFIX$menuTag"
@@ -112,7 +197,10 @@ object MenuCustomizer {
     )
 
     @SuppressLint("RestrictedApi")
-    private fun getShowAsActionFlags(item: MenuItem): Int {
+    private fun getShowAsActionFlags(activity: Activity, menuTag: String, item: MenuItem): Int {
+        // Prefer compiled XML flags so framework ActionMode menus never lose SHOW_AS_ACTION_ALWAYS
+        getXmlShowAsActionMap(activity, menuTag)[getItemKey(activity, item.itemId)]?.let { return it }
+
         if (item is MenuItemImpl) {
             var flags = when {
                 item.requiresActionButton() -> MenuItem.SHOW_AS_ACTION_ALWAYS
@@ -229,7 +317,7 @@ object MenuCustomizer {
                         isChecked = item.isChecked,
                         intent = item.intent,
                         actionView = item.actionView,
-                        showAsActionFlags = getShowAsActionFlags(item),
+                        showAsActionFlags = getShowAsActionFlags(activity, menuTag, item),
                         subItems = subList
                     )
                 )
@@ -276,7 +364,7 @@ object MenuCustomizer {
 
         for (i in 0 until menu.size()) {
             val item = menu.getItem(i)
-            if (isItemHidden(activity, menuTag, item.itemId)) {
+            if (!isAlwaysActionBarItem(activity, menuTag, item.itemId) && isItemHidden(activity, menuTag, item.itemId)) {
                 item.isVisible = false
             }
         }
@@ -669,7 +757,7 @@ object MenuCustomizer {
             for (i in 0 until sourceMenu.size()) {
                 val item = sourceMenu.getItem(i)
                 if (item.title.isNullOrEmpty()) continue
-                if (isCurrentlyActionButton(item)) continue
+                if (isCurrentlyActionButton(item) || isAlwaysActionBarItem(activity, menuTag, item.itemId)) continue
                 val key = getItemKey(activity, item.itemId)
                 val isHiddenByUser = hiddenKeys.contains(key) || hiddenKeys.contains(item.itemId.toString())
                 if (editMode) {
@@ -732,6 +820,14 @@ object MenuCustomizer {
                 updatedHidden.remove(key)
                 if (draftHiddenKeys.contains(key)) {
                     updatedHidden.add(key)
+                }
+            }
+            // Never persist SHOW_AS_ACTION_ALWAYS bar items as hidden
+            for (i in 0 until menu.size()) {
+                val item = menu.getItem(i)
+                if (isAlwaysActionBarItem(activity, menuTag, item.itemId)) {
+                    updatedHidden.remove(getItemKey(activity, item.itemId))
+                    updatedHidden.remove(item.itemId.toString())
                 }
             }
 
