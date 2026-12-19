@@ -792,14 +792,14 @@ class MediaFetcher(val context: Context) {
             o2 as Medium
             var result = when {
                 sorting and SORT_BY_NAME != 0 -> {
-                    val name1 = nameKeys!!.getValue(o1)
-                    val name2 = nameKeys.getValue(o2)
+                    val name1 = nameKeys?.get(o1) ?: o1.name.normalizeString().lowercase(Locale.getDefault())
+                    val name2 = nameKeys?.get(o2) ?: o2.name.normalizeString().lowercase(Locale.getDefault())
                     alphanumericComparator?.compare(name1, name2) ?: name1.compareTo(name2)
                 }
 
                 sorting and SORT_BY_PATH != 0 -> {
-                    val path1 = pathKeys!!.getValue(o1)
-                    val path2 = pathKeys.getValue(o2)
+                    val path1 = pathKeys?.get(o1) ?: o1.path.lowercase(Locale.getDefault())
+                    val path2 = pathKeys?.get(o2) ?: o2.path.lowercase(Locale.getDefault())
                     alphanumericComparator?.compare(path1, path2) ?: path1.compareTo(path2)
                 }
 

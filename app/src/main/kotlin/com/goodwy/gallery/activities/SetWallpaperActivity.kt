@@ -88,7 +88,13 @@ class SetWallpaperActivity : BaseCropActivity() {
     }
 
     private fun handleImage(intent: Intent) {
-        uri = intent.data!!
+        val incomingUri = intent.data
+        if (incomingUri == null) {
+            toast(R.string.unknown_file_location)
+            finish()
+            return
+        }
+        uri = incomingUri
         if (uri.scheme != "file" && uri.scheme != "content") {
             toast(R.string.unknown_file_location)
             finish()

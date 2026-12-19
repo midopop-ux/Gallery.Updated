@@ -94,8 +94,10 @@ class CrashHandler private constructor(private val application: Application) : T
 
     private fun getRootCause(throwable: Throwable): Throwable {
         var cause: Throwable = throwable
-        while (cause.cause != null && cause.cause !== cause) {
-            cause = cause.cause!!
+        while (true) {
+            val next = cause.cause ?: break
+            if (next === cause) break
+            cause = next
         }
         return cause
     }

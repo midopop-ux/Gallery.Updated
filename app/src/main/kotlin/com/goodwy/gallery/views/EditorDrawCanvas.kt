@@ -93,9 +93,9 @@ class EditorDrawCanvas(context: Context, attrs: AttributeSet) : View(context, at
         invalidate()
     }
 
-    public override fun onSaveInstanceState(): Parcelable {
-        val superState = super.onSaveInstanceState()
-        val savedState = MyParcelable(superState!!)
+    public override fun onSaveInstanceState(): Parcelable? {
+        val superState = super.onSaveInstanceState() ?: return null
+        val savedState = MyParcelable(superState)
         savedState.operations = mOperations
         return savedState
     }

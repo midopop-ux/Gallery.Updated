@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -97,7 +98,7 @@ class PhotoFragment : ViewPagerFragment() {
     private var mCurrentPortraitPhotoPath = ""
     private var mOriginalPath = ""
     private var mImageOrientation = -1
-    private var mLoadZoomableViewHandler = Handler()
+    private var mLoadZoomableViewHandler = Handler(Looper.getMainLooper())
     private var mScreenWidth = 0
     private var mScreenHeight = 0
     private var mCurrentGestureViewZoom = 1f
@@ -197,30 +198,38 @@ class PhotoFragment : ViewPagerFragment() {
             }
 
             if (mMedium.path.isEmpty()) {
-                var out: FileOutputStream? = null
                 try {
-                    var inputStream = requireContext().contentResolver.openInputStream(mOriginalPath.toUri())
+                    val uri = mOriginalPath.toUri()
                     val exif = ExifInterface()
-                    exif.readExif(inputStream, ExifInterface.Options.OPTION_ALL)
+                    requireContext().contentResolver.openInputStream(uri)?.use { stream ->
+                        exif.readExif(stream, ExifInterface.Options.OPTION_ALL)
+                    } ?: throw IllegalStateException("Failed to open image stream for EXIF")
                     val tag = exif.getTag(ExifInterface.TAG_ORIENTATION)
                     val orientation = tag?.getValueAsInt(-1) ?: -1
-                    inputStream = requireContext().contentResolver.openInputStream(mOriginalPath.toUri())
-                    val original = BitmapFactory.decodeStream(inputStream)
+                    val decodeOptions = BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val original = requireContext().contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOptions)
+                    } ?: throw IllegalStateException("Failed to decode image stream")
                     val rotated = rotateViaMatrix(original, orientation)
                     exif.setTagValue(ExifInterface.TAG_ORIENTATION, 1)
                     exif.removeCompressedThumbnail()
 
-                    val file = File(requireContext().externalCacheDir, mOriginalPath.toUri().lastPathSegment ?: "")
-                    out = FileOutputStream(file)
-                    val format = requireContext().getCompressionFormatFromUri(mOriginalPath.toUri())
+                    val fileName = uri.lastPathSegment?.takeIf { it.isNotEmpty() } ?: "temp_image"
+                    val file = File(requireContext().externalCacheDir, fileName)
+                    val format = requireContext().getCompressionFormatFromUri(uri)
                     @SuppressLint("WrongThread")
-                    rotated.compress(format, getOptimalPhotoCompressionQuality(format), out)
+                    val compressed = FileOutputStream(file).use { outStream ->
+                        rotated.compress(format, getOptimalPhotoCompressionQuality(format), outStream)
+                    }
+                    if (!compressed) {
+                        throw IllegalStateException("Failed to compress rotated image")
+                    }
                     mMedium.path = file.absolutePath
                 } catch (_: Exception) {
                     requireActivity().toast(com.goodwy.commons.R.string.unknown_error_occurred)
                     return mView
-                } finally {
-                    out?.close()
                 }
             }
         }
@@ -323,9 +332,11 @@ class PhotoFragment : ViewPagerFragment() {
             mView.onGlobalLayout {
                 if (activity != null) {
                     measureScreen()
-                    Handler().postDelayed({
-                        binding.gifViewFrame.controller.resetState()
-                        loadGif()
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        if (isAdded && view != null) {
+                            binding.gifViewFrame.controller.resetState()
+                            loadGif()
+                        }
                     }, 50)
                 }
             }
@@ -718,8 +729,10 @@ class PhotoFragment : ViewPagerFragment() {
                     }
                 }
 
-                Handler().postDelayed({
-                    adapter.performClickOn(closestIndex)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (isAdded && closestIndex >= 0) {
+                        adapter.performClickOn(closestIndex)
+                    }
                 }, 100)
             }
             false

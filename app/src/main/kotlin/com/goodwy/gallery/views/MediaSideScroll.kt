@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.AttributeSet
 import android.view.GestureDetector
@@ -35,7 +36,7 @@ class MediaSideScroll(context: Context, attrs: AttributeSet) : RelativeLayout(co
     private var init = false
 
     private var mSlideInfoText = ""
-    private var mSlideInfoFadeHandler = Handler()
+    private var mSlideInfoFadeHandler = Handler(Looper.getMainLooper())
     internal var onVerticalScroll: (() -> Unit)? = null
     private var mParentView: ViewGroup? = null
     private var activity: Activity? = null
@@ -68,9 +69,7 @@ class MediaSideScroll(context: Context, attrs: AttributeSet) : RelativeLayout(co
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (doubleTap != null) {
-                doubleTap!!.invoke(e.rawX, e.rawY)
-            }
+            doubleTap?.invoke(e.rawX, e.rawY)
             return true
         }
     })
@@ -111,7 +110,7 @@ class MediaSideScroll(context: Context, attrs: AttributeSet) : RelativeLayout(co
                 val diffX = mTouchDownX - event.rawX
                 val diffY = mTouchDownY - event.rawY
 
-                if (abs(diffY) > dragThreshold && abs(diffY) > abs(diffX)) {
+                if (abs(diffY) > dragThreshold && abs(diffY) > abs(diffX) && mViewHeight > 0) {
                     onVerticalScroll?.invoke()
                     var percent = ((diffY / mViewHeight) * 100).toInt() * 3
                     percent = 100.coerceAtMost((-100).coerceAtLeast(percent)) ?: 0
@@ -160,8 +159,9 @@ class MediaSideScroll(context: Context, attrs: AttributeSet) : RelativeLayout(co
     private fun getCurrentVolume() = activity?.audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
 
     private fun getCurrentBrightness(): Int {
+        val resolver = activity?.contentResolver ?: return 70
         return try {
-            Settings.System.getInt(activity!!.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+            Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
         } catch (_: Settings.SettingNotFoundException) {
             70
         }

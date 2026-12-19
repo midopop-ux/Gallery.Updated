@@ -547,17 +547,19 @@ class FreeStyleOverlayView @JvmOverloads constructor(
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         onCropRequestedListener?.invoke(layer)
                     }
-                } else if (hasModifiedInTouch && touchDownSnapshot != null) {
-                    val downSnap = touchDownSnapshot!!
-                    if (onCommitUnifiedHistoryListener != null) {
-                        onCommitUnifiedHistoryListener?.invoke(downSnap)
-                    } else {
-                        undoStack.addLast(downSnap)
-                        if (undoStack.size > maxStackSize) {
-                            undoStack.removeFirst()
+                } else if (hasModifiedInTouch) {
+                    val downSnap = touchDownSnapshot
+                    if (downSnap != null) {
+                        if (onCommitUnifiedHistoryListener != null) {
+                            onCommitUnifiedHistoryListener?.invoke(downSnap)
+                        } else {
+                            undoStack.addLast(downSnap)
+                            if (undoStack.size > maxStackSize) {
+                                undoStack.removeFirst()
+                            }
+                            redoStack.clear()
+                            onHistoryChangedListener?.invoke()
                         }
-                        redoStack.clear()
-                        onHistoryChangedListener?.invoke()
                     }
                 }
 
@@ -568,8 +570,8 @@ class FreeStyleOverlayView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                if (hasModifiedInTouch && touchDownSnapshot != null) {
-                    restoreCanvasState(touchDownSnapshot!!)
+                if (hasModifiedInTouch) {
+                    touchDownSnapshot?.let { restoreCanvasState(it) }
                 }
                 resetTouchState()
                 invalidate()

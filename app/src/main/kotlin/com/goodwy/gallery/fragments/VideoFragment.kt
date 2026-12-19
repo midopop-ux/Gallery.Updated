@@ -10,6 +10,7 @@ import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -102,7 +103,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
     private var mExoPlayer: ExoPlayer? = null
     private var mVideoSize = Point(1, 1)
-    private var mTimerHandler = Handler()
+    private var mTimerHandler = Handler(Looper.getMainLooper())
 
     private var mStoredShowExtendedDetails = false
     private var mStoredHideExtendedDetails = false
@@ -376,11 +377,13 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
         checkExtendedDetails()
         initTimeHolder()
         storeStateVariables()
-        context?.let { (mSeekBar as MySeekBar?)!!.setColors(
-            it.getProperTextColor(),
-            it.getProperPrimaryColor(),
-            if (!mConfig.blackBackground) it.getProperTextColor() else resources.getColor(com.goodwy.commons.R.color.white)
-        ) }
+        context?.let {
+            (mSeekBar as? MySeekBar)?.setColors(
+                it.getProperTextColor(),
+                it.getProperPrimaryColor(),
+                if (!mConfig.blackBackground) it.getProperTextColor() else resources.getColor(com.goodwy.commons.R.color.white)
+            )
+        }
 
         if (!mConfig.blackBackground) {
             val textColor = this.requireContext().getProperTextColor()
@@ -472,10 +475,11 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
     private fun saveVideoProgress() {
         if (!videoEnded()) {
-            if (mExoPlayer != null) {
+            val player = mExoPlayer
+            if (player != null) {
                 mConfig.saveLastVideoPosition(
                     mMedium.path,
-                    mExoPlayer!!.currentPosition.toInt() / 1000
+                    player.currentPosition.toInt() / 1000
                 )
             } else {
                 mConfig.saveLastVideoPosition(mMedium.path, mPositionAtPause.toInt() / 1000)
@@ -500,8 +504,9 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     private fun setupTimer() {
         activity?.runOnUiThread(object : Runnable {
             override fun run() {
-                if (mExoPlayer != null && !mIsDragged && mIsPlaying) {
-                    mCurrTime = mExoPlayer!!.currentPosition
+                val player = mExoPlayer
+                if (player != null && !mIsDragged && mIsPlaying) {
+                    mCurrTime = player.currentPosition
                     mSeekBar.progress = mCurrTime.toInt()
                     mCurrTimeView.text = mCurrTime.getFormattedDuration()
                 }
@@ -532,9 +537,13 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
             return
         }
 
+        val sourceUri = fileDataSource.uri ?: run {
+            fileDataSource.close()
+            return
+        }
         val factory = DataSource.Factory { fileDataSource }
         val mediaSource: MediaSource = ProgressiveMediaSource.Factory(factory)
-            .createMediaSource(MediaItem.fromUri(fileDataSource.uri!!))
+            .createMediaSource(MediaItem.fromUri(sourceUri))
 
         fileDataSource.close()
 
@@ -741,14 +750,12 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     }
 
     private fun doSkip(forward: Boolean) {
-        if (mExoPlayer == null) {
-            return
-        }
+        val player = mExoPlayer ?: return
 
-        val curr = mExoPlayer!!.currentPosition
+        val curr = player.currentPosition
         var newPosition =
             if (forward) curr + FAST_FORWARD_VIDEO_MS else curr - FAST_FORWARD_VIDEO_MS
-        newPosition = newPosition.coerceIn(0, maxOf(mExoPlayer!!.duration, 0))
+        newPosition = newPosition.coerceIn(0, maxOf(player.duration, 0))
         setPosition(newPosition)
     }
 
@@ -770,11 +777,9 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     }
 
     override fun onStartTrackingTouch(seekBar: SeekBar) {
-        if (mExoPlayer == null) {
-            return
-        }
+        val player = mExoPlayer ?: return
 
-        mExoPlayer!!.playWhenReady = false
+        player.playWhenReady = false
         mIsDragged = true
     }
 
@@ -784,12 +789,10 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
             return
         }
 
-        if (mExoPlayer == null) {
-            return
-        }
+        val player = mExoPlayer ?: return
 
         if (mIsPlaying) {
-            mExoPlayer!!.playWhenReady = true
+            player.playWhenReady = true
         }
 
         mIsDragged = false
@@ -914,8 +917,9 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     }
 
     private fun videoPrepared() {
+        val player = mExoPlayer ?: return
         if (mDuration == 0L) {
-            mDuration = mExoPlayer!!.duration
+            mDuration = player.duration
             setupTimeHolder()
             setPosition(mCurrTime)
 
@@ -943,11 +947,12 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     }
 
     private fun videoCompleted() {
-        if (!isAdded || mExoPlayer == null) {
+        val player = mExoPlayer ?: return
+        if (!isAdded) {
             return
         }
 
-        mCurrTime = mExoPlayer!!.duration
+        mCurrTime = player.duration
         if (listener?.videoEnded() == false && mConfig.loopVideos) {
             playVideo()
         } else {
