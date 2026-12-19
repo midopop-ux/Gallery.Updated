@@ -52,12 +52,15 @@ data class CustomMenuItem(
 
 object MenuCustomizer {
 
+    const val PREF_ORDER_PREFIX = "menu_customizer_order_"
+    const val PREF_HIDDEN_PREFIX = "menu_customizer_hidden_"
+
     private val defaultOrderByTag = HashMap<String, List<String>>()
     private val hookedActionMenuViews = WeakHashMap<ViewGroup, Boolean>()
     private var activePopupRef: WeakReference<PopupWindow>? = null
 
-    private fun getPrefKey(menuTag: String) = "menu_customizer_order_$menuTag"
-    private fun getHiddenKey(menuTag: String) = "menu_customizer_hidden_$menuTag"
+    private fun getPrefKey(menuTag: String) = "$PREF_ORDER_PREFIX$menuTag"
+    private fun getHiddenKey(menuTag: String) = "$PREF_HIDDEN_PREFIX$menuTag"
 
     private fun getItemKey(activity: Activity, itemId: Int): String {
         return try {

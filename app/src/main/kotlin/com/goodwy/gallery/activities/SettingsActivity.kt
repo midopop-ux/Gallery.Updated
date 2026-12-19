@@ -1292,6 +1292,33 @@ class SettingsActivity : SimpleActivity() {
                 put(THUMBNAIL_SPACING, config.thumbnailSpacing)
                 put(FILE_ROUNDED_CORNERS, config.fileRoundedCorners)
                 put(SEARCH_ALL_FILES_BY_DEFAULT, config.searchAllFilesByDefault)
+                put(TRANSPARENT_NAVI_BAR, config.transparentNavigationBar)
+                put(CUSTOM_FOLDERS_ORDER, config.customFoldersOrder)
+                put(DEFAULT_FOLDER, config.defaultFolder)
+                put(DISK_CACHE_SIZE_MB, config.diskCacheSizeMB)
+                put(FONT_SIZE_DIR, config.fontSizeDir)
+                put(LAST_EDITOR_BRUSH_SIZE, config.lastEditorBrushSize)
+                put(LAST_EDITOR_DRAW_COLOR, config.lastEditorDrawColor)
+                put(MUTE_VIDEOS, config.muteVideos)
+                put(PLAYBACK_SPEED, config.playbackSpeed)
+                put(PLAYBACK_SPEED_PROGRESS, config.playbackSpeedProgress)
+                put(SLIDESHOW_ANIMATION, config.slideshowAnimation)
+
+                // Include all menu customization orders, hidden items, and per-folder view/group settings
+                val allPrefs = getSharedPrefs().all
+                for ((prefKey, prefValue) in allPrefs) {
+                    when {
+                        prefKey.startsWith(com.goodwy.gallery.dialogs.MenuCustomizer.PREF_ORDER_PREFIX) && prefValue is String -> {
+                            put(prefKey, prefValue)
+                        }
+                        prefKey.startsWith(com.goodwy.gallery.dialogs.MenuCustomizer.PREF_HIDDEN_PREFIX) && prefValue is Set<*> -> {
+                            put(prefKey, prefValue.filterIsInstance<String>().joinToString(","))
+                        }
+                        (prefKey.startsWith(GROUP_FOLDER_PREFIX) || prefKey.startsWith(VIEW_TYPE_PREFIX)) && prefValue is Int -> {
+                            put(prefKey, prefValue)
+                        }
+                    }
+                }
             }
 
             exportSettings(configItems)
@@ -1452,6 +1479,16 @@ class SettingsActivity : SimpleActivity() {
                 THUMBNAIL_SPACING -> config.thumbnailSpacing = value.toInt()
                 FILE_ROUNDED_CORNERS -> config.fileRoundedCorners = value.toBoolean()
                 SEARCH_ALL_FILES_BY_DEFAULT -> config.searchAllFilesByDefault = value.toBoolean()
+                CUSTOM_FOLDERS_ORDER -> config.customFoldersOrder = value.toString()
+                DEFAULT_FOLDER -> config.defaultFolder = value.toString()
+                DISK_CACHE_SIZE_MB -> value.toString().toIntOrNull()?.let { config.diskCacheSizeMB = it }
+                FONT_SIZE_DIR -> value.toString().toIntOrNull()?.let { config.fontSizeDir = it }
+                LAST_EDITOR_BRUSH_SIZE -> value.toString().toIntOrNull()?.let { config.lastEditorBrushSize = it }
+                LAST_EDITOR_DRAW_COLOR -> value.toString().toIntOrNull()?.let { config.lastEditorDrawColor = it }
+                MUTE_VIDEOS -> config.muteVideos = value.toBoolean()
+                PLAYBACK_SPEED -> value.toString().toFloatOrNull()?.let { config.playbackSpeed = it }
+                PLAYBACK_SPEED_PROGRESS -> value.toString().toIntOrNull()?.let { config.playbackSpeedProgress = it }
+                SLIDESHOW_ANIMATION -> value.toString().toIntOrNull()?.let { config.slideshowAnimation = it }
                 ALBUM_COVERS -> {
                     val existingCovers = config.parseAlbumCovers()
                     val existingCoverPaths = existingCovers.map { it.path }.toMutableList() as ArrayList<String>
@@ -1463,6 +1500,21 @@ class SettingsActivity : SimpleActivity() {
                     }
 
                     config.albumCovers = Gson().toJson(existingCovers)
+                }
+                else -> {
+                    val prefs = getSharedPrefs()
+                    when {
+                        key.startsWith(com.goodwy.gallery.dialogs.MenuCustomizer.PREF_ORDER_PREFIX) -> {
+                            prefs.edit().putString(key, value.toString()).apply()
+                        }
+                        key.startsWith(com.goodwy.gallery.dialogs.MenuCustomizer.PREF_HIDDEN_PREFIX) -> {
+                            val hiddenSet = value.toString().split(",").filter { it.isNotEmpty() }.toHashSet()
+                            prefs.edit().putStringSet(key, hiddenSet).apply()
+                        }
+                        key.startsWith(GROUP_FOLDER_PREFIX) || key.startsWith(VIEW_TYPE_PREFIX) -> {
+                            value.toString().toIntOrNull()?.let { prefs.edit().putInt(key, it).apply() }
+                        }
+                    }
                 }
             }
         }
